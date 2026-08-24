@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "2.0.0",
+  "title": "Noodle",
+  "description": "Trivia for the curious. Pick a pack and test yourself.",
+  "difficulties": [
+    "easy",
+    "medium",
+    "hard"
+  ],
+  "packs": [
+    {
+      "id": "star-trek",
+      "title": "Star Trek",
+      "description": "Boldly go where trivia has gone before.",
+      "emoji": "🖖",
+      "quizzes": [
+        {
+          "id": "tmp",
+          "title": "Star Trek: The Motion Picture",
+          "file": "quizzes/star-trek/the-motion-picture.json"
+        },
+        {
+          "id": "tng",
+          "title": "Star Trek: The Next Generation",
+          "file": "quizzes/star-trek/the-next-generation.json"
+        }
+      ]
+    },
+    {
+      "id": "star-wars",
+      "title": "Star Wars",
+      "quizzes": [
+        {
+          "id": "star-wars-episode-i-the-phantom-menace",
+          "title": "Star Wars: Episode I - The Phantom Menace",
+          "file": "quizzes/star-wars/star-wars-episode-i-the-phantom-menace.json"
+        }
+      ],
+      "emoji": "⚔️"
+    }
+  ]
+}

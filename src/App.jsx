@@ -1,0 +1,232 @@
+import { useEffect, useState } from "react";
+import { loadManifest, loadQuiz } from "./lib/loadTrivia.js";
+import { scoreQuiz } from "./lib/scoring.js";
+import PackList from "./components/PackList.jsx";
+import QuizList from "./components/QuizList.jsx";
+import QuizSetup from "./components/QuizSetup.jsx";
+import QuestionCard from "./components/QuestionCard.jsx";
+import Results from "./components/Results.jsx";
+import Editor from "./components/Editor.jsx";
+
+function routeFromHash() {
+  return typeof window !== "undefined" && window.location.hash.includes("editor")
+    ? "editor"
+    : "play";
+}
+
+// Screen state machine: packs -> quizzes -> setup -> play -> result.
+export default function App() {
+  const [manifest, setManifest] = useState(null);
+  const [error, setError] = useState(null);
+
+  const [pack, setPack] = useState(null);
+  const [quiz, setQuiz] = useState(null); // full loaded quiz (for the setup screen)
+  const [session, setSession] = useState(null); // filtered quiz actually being played
+  const [loading, setLoading] = useState(false);
+
+  const [index, setIndex] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [answeredCurrent, setAnsweredCurrent] = useState(false);
+  const [finished, setFinished] = useState(false);
+  const [route, setRoute] = useState(routeFromHash);
+
+  useEffect(() => {
+    loadManifest().then(setManifest).catch((e) => setError(e.message));
+  }, []);
+
+  useEffect(() => {
+    const onHash = () => setRoute(routeFromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  async function selectQuiz(entry) {
+    try {
+      setLoading(true);
+      const data = await loadQuiz(entry.file);
+      setQuiz(data);
+      setSession(null);
+      setFinished(false);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // Build one combined quiz from every quiz in a pack, then reuse the same
+  // setup screen (type/difficulty filters) as an individual quiz.
+  async function selectWholePack(p) {
+    try {
+      setLoading(true);
+      const datas = await Promise.all(p.quizzes.map((e) => loadQuiz(e.file)));
+      const questions = datas.flatMap((d) => d.questions);
+      setQuiz({
+        id: `${p.id}-all`,
+        packId: p.id,
+        title: `${p.title} (Whole Pack)`,
+        metadata: { Quizzes: datas.length, Questions: questions.length },
+        questions,
+      });
+      setSession(null);
+      setFinished(false);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // Begin play with the (possibly filtered) subset chosen on the setup screen.
+  function startSession(questions) {
+    setSession({ ...quiz, questions });
+    setIndex(0);
+    setAnswers({});
+    setAnsweredCurrent(false);
+    setFinished(false);
+  }
+
+  function handleAnswered(answer) {
+    const q = session.questions[index];
+    setAnswers((prev) => ({ ...prev, [q.id]: answer }));
+    setAnsweredCurrent(true);
+  }
+
+  function next() {
+    if (index + 1 >= session.questions.length) {
+      setFinished(true);
+    } else {
+      setIndex((i) => i + 1);
+      setAnsweredCurrent(false);
+    }
+  }
+
+  function replay() {
+    setIndex(0);
+    setAnswers({});
+    setAnsweredCurrent(false);
+    setFinished(false);
+  }
+
+  function backToSetup() {
+    setSession(null);
+    setFinished(false);
+  }
+
+  function backToQuizzes() {
+    setQuiz(null);
+    setSession(null);
+    setFinished(false);
+  }
+
+  function backToPacks() {
+    setPack(null);
+    setQuiz(null);
+    setSession(null);
+    setFinished(false);
+  }
+
+  // Clicking the logo: go to the play route and reset all quiz state.
+  function goHome() {
+    if (window.location.hash.includes("editor")) {
+      window.location.hash = "#play";
+    }
+    backToPacks();
+  }
+
+  // Leave a quiz mid-way. Confirm only when progress would be lost.
+  function exitQuiz() {
+    const inProgress = index > 0 || answeredCurrent;
+    if (inProgress && !window.confirm("Exit this quiz? Your progress will be lost.")) {
+      return;
+    }
+    backToSetup();
+  }
+
+  const showCatalog = !error && manifest && !quiz && !loading;
+
+  return (
+    <div className="app">
+      <header className="brand">
+        <h1><button type="button" className="logo" onClick={goHome}>Noodle</button></h1>
+        <p>Use your noodle.</p>
+        <nav className="nav">
+          <a href="#play" className={route === "play" ? "active" : ""}>
+            Play
+          </a>
+          <a href="#editor" className={route === "editor" ? "active" : ""}>
+            Add content
+          </a>
+        </nav>
+      </header>
+
+      {route === "editor" ? (
+        <Editor />
+      ) : (
+        <>
+      {error && <div className="status error">Couldn&apos;t load data: {error}</div>}
+
+      {!error && (!manifest || loading) && (
+        <div className="status">Loading quizzes...</div>
+      )}
+
+      {showCatalog && !pack && (
+        <PackList manifest={manifest} onSelect={setPack} />
+      )}
+
+      {showCatalog && pack && (
+        <QuizList
+          pack={pack}
+          onSelect={selectQuiz}
+          onSelectWhole={() => selectWholePack(pack)}
+          onBack={backToPacks}
+        />
+      )}
+
+      {!error && quiz && !session && (
+        <QuizSetup quiz={quiz} onStart={startSession} onBack={backToQuizzes} />
+      )}
+
+      {!error && session && !finished && (
+        <>
+          <div className="progress-row">
+            <button className="btn ghost" onClick={exitQuiz}>
+              &times; Exit
+            </button>
+            <span>
+              Question {index + 1} of {session.questions.length}
+            </span>
+          </div>
+          <div className="bar">
+            <span style={{ width: `${(index / session.questions.length) * 100}%` }} />
+          </div>
+
+          <QuestionCard
+            key={session.questions[index].id}
+            question={session.questions[index]}
+            onAnswered={handleAnswered}
+          />
+
+          {answeredCurrent && (
+            <div className="actions" style={{ justifyContent: "flex-end" }}>
+              <button className="btn primary" onClick={next}>
+                {index + 1 >= session.questions.length ? "See results" : "Next"}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {!error && session && finished && (
+        <Results
+          quiz={session}
+          score={scoreQuiz(session, answers)}
+          onReplay={replay}
+          onHome={backToSetup}
+        />
+      )}
+        </>
+      )}
+    </div>
+  );
+}
