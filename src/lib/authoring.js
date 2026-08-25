@@ -1,7 +1,22 @@
 // Helpers for the Editor page: id generation and turning form drafts into the
 // JSON shapes the app reads.
+//
+// One editor card = one "fact". A fact can be asked in up to three formats
+// (true/false, multiple-choice, fill-in-the-blank). Enabling more than one
+// format produces several questions that share a `factId`, so the same fact is
+// asked at most once per run (see src/lib/session.js).
 
 export const SCHEMA_VERSION = "2.0.0";
+
+// Ordered list of the answer formats a fact can enable.
+export const FORMATS = ["tf", "mc", "ft"];
+
+// Maps the short draft key to the stored question `type`.
+export const FORMAT_TYPE = {
+  tf: "true-false",
+  mc: "multiple-choice",
+  ft: "free-text",
+};
 
 export function slugify(str) {
   return (
@@ -36,24 +51,111 @@ export function optionId(i) {
   return String.fromCharCode(97 + i); // a, b, c, ...
 }
 
+// A blank fact draft. Multiple choice is enabled by default since it's the most
+// common format; the other two can be toggled on.
 export function emptyDraft() {
   return {
-    type: "multiple-choice",
-    prompt: "",
-    difficulty: "medium",
-    points: 100,
+    factId: "", // optional; auto-derived from the question text when blank
+    question: "", // shared prompt used by multiple-choice and fill-in-the-blank
     category: "",
-    factId: "",
     explanation: "",
     hasMedia: false,
     mediaSrc: "",
     mediaAlt: "",
-    options: [{ text: "" }, { text: "" }, { text: "" }, { text: "" }],
-    correctIndex: 0,
-    correctAnswer: true,
-    acceptedAnswers: [""],
-    caseSensitive: false,
+    tf: {
+      enabled: false,
+      existingId: null,
+      statement: "",
+      difficulty: "easy",
+      points: 50,
+      correctAnswer: true,
+    },
+    mc: {
+      enabled: true,
+      existingId: null,
+      difficulty: "medium",
+      points: 100,
+      options: [{ text: "" }, { text: "" }, { text: "" }, { text: "" }],
+      correctIndex: 0,
+    },
+    ft: {
+      enabled: false,
+      existingId: null,
+      difficulty: "hard",
+      points: 150,
+      acceptedAnswers: [""],
+      caseSensitive: false,
+    },
   };
+}
+
+// Groups stored questions into fact drafts. Questions sharing a `factId` merge
+// into one draft with the matching formats enabled; a question without a
+// `factId` becomes its own single-format draft. First-appearance order is kept.
+export function questionsToFacts(questions) {
+  const order = [];
+  const byKey = new Map();
+  let solo = 0;
+
+  for (const q of questions || []) {
+    const key = q.factId ? `fact:${q.factId}` : `solo:${solo++}`;
+    let fact = byKey.get(key);
+    if (!fact) {
+      fact = emptyDraft();
+      // Start with every format off; enable only the ones actually present.
+      fact.tf.enabled = false;
+      fact.mc.enabled = false;
+      fact.ft.enabled = false;
+      fact.factId = q.factId || "";
+      fact.category = q.category || "";
+      byKey.set(key, fact);
+      order.push(key);
+    }
+
+    // Shared fields take the first non-empty value across the fact's variants.
+    if (!fact.explanation && q.explanation) fact.explanation = q.explanation;
+    if (!fact.hasMedia && q.media) {
+      fact.hasMedia = true;
+      fact.mediaSrc = q.media.src || "";
+      fact.mediaAlt = q.media.alt || "";
+    }
+
+    if (q.type === "true-false") {
+      fact.tf = {
+        enabled: true,
+        existingId: q.id,
+        statement: q.prompt || "",
+        difficulty: q.difficulty || "easy",
+        points: q.points ?? 50,
+        correctAnswer: q.correctAnswer ?? true,
+      };
+    } else if (q.type === "multiple-choice") {
+      if (!fact.question) fact.question = q.prompt || "";
+      const options = (q.options || []).map((o) => ({ text: o.text }));
+      while (options.length < 4) options.push({ text: "" });
+      const idx = (q.options || []).findIndex((o) => o.id === q.correctOptionId);
+      fact.mc = {
+        enabled: true,
+        existingId: q.id,
+        difficulty: q.difficulty || "medium",
+        points: q.points ?? 100,
+        options,
+        correctIndex: idx >= 0 ? idx : 0,
+      };
+    } else if (q.type === "free-text") {
+      if (!fact.question) fact.question = q.prompt || "";
+      fact.ft = {
+        enabled: true,
+        existingId: q.id,
+        difficulty: q.difficulty || "hard",
+        points: q.points ?? 150,
+        acceptedAnswers: q.acceptedAnswers?.length ? [...q.acceptedAnswers] : [""],
+        caseSensitive: !!q.caseSensitive,
+      };
+    }
+  }
+
+  return order.map((k) => byKey.get(k));
 }
 
 export function metadataObject(rows) {
@@ -66,55 +168,109 @@ export function metadataObject(rows) {
   return out;
 }
 
-// Returns an error message string, or null when the draft is valid.
-export function validateDraft(d) {
-  if (!d.prompt.trim()) return "prompt is required";
-  if (d.type === "multiple-choice") {
-    const filled = d.options.filter((o) => o.text.trim());
-    if (filled.length < 2) return "add at least two options";
-    const correct = d.options[d.correctIndex];
+// Returns an error message string, or null when the fact is valid.
+export function validateFact(fact) {
+  const enabled = FORMATS.filter((k) => fact[k].enabled);
+  if (enabled.length === 0) return "enable at least one answer format";
+
+  const needsQuestion = fact.mc.enabled || fact.ft.enabled;
+  if (needsQuestion && !fact.question.trim()) return "question text is required";
+
+  if (fact.mc.enabled) {
+    const filled = fact.mc.options.filter((o) => o.text.trim());
+    if (filled.length < 2) return "multiple choice needs at least two options";
+    const correct = fact.mc.options[fact.mc.correctIndex];
     if (!correct || !correct.text.trim()) return "mark a non-empty correct option";
-  } else if (d.type === "free-text") {
-    if (!d.acceptedAnswers.some((a) => a.trim())) return "add at least one accepted answer";
-  } else if (d.type === "true-false") {
-    if (typeof d.correctAnswer !== "boolean") return "choose True or False";
+  }
+  if (fact.tf.enabled) {
+    if (!fact.tf.statement.trim()) return "true/false needs a statement";
+    if (typeof fact.tf.correctAnswer !== "boolean") return "choose True or False";
+  }
+  if (fact.ft.enabled) {
+    if (!fact.ft.acceptedAnswers.some((a) => a.trim())) {
+      return "fill-in-the-blank needs at least one accepted answer";
+    }
   }
   return null;
 }
 
-// Converts a validated draft into a question object with the given id.
-export function buildQuestion(d, id) {
-  const q = {
-    id,
-    type: d.type,
-    prompt: d.prompt.trim(),
-    difficulty: d.difficulty,
-    points: Number(d.points) || 0,
-    category: d.category.trim() || "general",
-  };
-  if (d.factId && d.factId.trim()) q.factId = d.factId.trim();
+// Expands a validated fact into one question object per enabled format.
+// `assignId(existingId)` returns `existingId` when set (preserving an edited
+// question's id) or a fresh id otherwise. Questions share a `factId` only when
+// the fact enables more than one format.
+export function buildFactQuestions(fact, assignId) {
+  const enabled = FORMATS.filter((k) => fact[k].enabled);
+  const factId =
+    (fact.factId || "").trim() ||
+    slugify(fact.question || fact.tf.statement || "fact");
+  const useFactId = enabled.length > 1;
 
-  if (d.type === "multiple-choice") {
-    const filled = d.options
+  const category = fact.category.trim() || "general";
+  const explanation = fact.explanation.trim();
+  const media =
+    fact.hasMedia && fact.mediaSrc.trim()
+      ? { type: "image", src: fact.mediaSrc.trim(), alt: (fact.mediaAlt || "").trim() }
+      : null;
+
+  const decorate = (q) => {
+    if (useFactId) q.factId = factId;
+    if (explanation) q.explanation = explanation;
+    if (media) q.media = { ...media };
+    return q;
+  };
+
+  const out = [];
+
+  if (fact.tf.enabled) {
+    const t = fact.tf;
+    out.push(
+      decorate({
+        id: assignId(t.existingId),
+        type: "true-false",
+        prompt: t.statement.trim(),
+        difficulty: t.difficulty,
+        points: Number(t.points) || 0,
+        category,
+        correctAnswer: !!t.correctAnswer,
+      }),
+    );
+  }
+
+  if (fact.mc.enabled) {
+    const m = fact.mc;
+    const filled = m.options
       .map((o, i) => ({ text: o.text.trim(), i }))
       .filter((o) => o.text);
-    q.options = filled.map((o, idx) => ({ id: optionId(idx), text: o.text }));
-    const pos = filled.findIndex((o) => o.i === d.correctIndex);
-    q.correctOptionId = optionId(pos >= 0 ? pos : 0);
-  } else if (d.type === "true-false") {
-    q.correctAnswer = !!d.correctAnswer;
-  } else if (d.type === "free-text") {
-    q.acceptedAnswers = d.acceptedAnswers.map((a) => a.trim()).filter(Boolean);
-    if (d.caseSensitive) q.caseSensitive = true;
+    const options = filled.map((o, idx) => ({ id: optionId(idx), text: o.text }));
+    const pos = filled.findIndex((o) => o.i === m.correctIndex);
+    out.push(
+      decorate({
+        id: assignId(m.existingId),
+        type: "multiple-choice",
+        prompt: fact.question.trim(),
+        difficulty: m.difficulty,
+        points: Number(m.points) || 0,
+        category,
+        options,
+        correctOptionId: optionId(pos >= 0 ? pos : 0),
+      }),
+    );
   }
 
-  if (d.explanation && d.explanation.trim()) q.explanation = d.explanation.trim();
-  if (d.hasMedia && d.mediaSrc && d.mediaSrc.trim()) {
-    q.media = {
-      type: "image",
-      src: d.mediaSrc.trim(),
-      alt: (d.mediaAlt || "").trim(),
-    };
+  if (fact.ft.enabled) {
+    const f = fact.ft;
+    const q = decorate({
+      id: assignId(f.existingId),
+      type: "free-text",
+      prompt: fact.question.trim(),
+      difficulty: f.difficulty,
+      points: Number(f.points) || 0,
+      category,
+      acceptedAnswers: f.acceptedAnswers.map((a) => a.trim()).filter(Boolean),
+    });
+    if (f.caseSensitive) q.caseSensitive = true;
+    out.push(q);
   }
-  return q;
+
+  return out;
 }

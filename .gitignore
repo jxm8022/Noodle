@@ -4,7 +4,10 @@
 ### Firebase ###
 .idea
 **/node_modules/*
-**/.firebaserc
+
+# .firebaserc holds the project alias (noodle-88318) used by `firebase deploy`.
+# It's not secret, so it should be committed. (Previously ignored.)
+# **/.firebaserc
 
 ### Firebase Patch ###
 .runtimeconfig.json
@@ -20,6 +23,9 @@ logs
 dist
 node_modules
 bower_components
+.env
+.env.local
+.env.*.local
 
 *.sublime*
 

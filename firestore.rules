@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Anyone can read quizzes (so anyone can play). Only admins can create or
+    // edit content.
+    //
+    // The OWNER below is always an admin — this is the bootstrap account, so
+    // you can never lock yourself out. Additional admins are added as documents
+    // in the `admins` collection, keyed by their Auth UID; no rules redeploy is
+    // needed to add one. To add someone: have them sign in, copy "Your admin
+    // UID" from the Editor, and add it in the Editor's Admins panel.
+    function ownerUid() {
+      return "aqAnygCl3nWkrKzwxLHPsfuQLpI3";
+    }
+    function isAdmin() {
+      return request.auth != null && (
+        request.auth.uid == ownerUid() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    match /packs/{packId} {
+      allow read: if true;
+      allow write: if isAdmin();
+
+      match /quizzes/{quizId} {
+        allow read: if true;
+        allow write: if isAdmin();
+      }
+    }
+
+    // The admin allowlist. Only admins can view or change who is an admin.
+    match /admins/{uid} {
+      allow read: if isAdmin();
+      allow write: if isAdmin();
+    }
+  }
+}

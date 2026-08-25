@@ -165,6 +165,18 @@ label.check {
   margin-top: 10px;
 }
 
+.format-section {
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.format-section > label.check {
+  margin-top: 0;
+  font-weight: 600;
+}
+
 .small {
   font-size: 0.82rem;
   color: var(--muted);
