@@ -31,8 +31,10 @@ service cloud.firestore {
     }
 
     // The admin allowlist. Only admins can view or change who is an admin.
+    // A user may read only their own doc (so the Editor can tell them whether
+    // they're an admin); they still can't list the whole collection.
     match /admins/{uid} {
-      allow read: if isAdmin();
+      allow read: if isAdmin() || request.auth.uid == uid;
       allow write: if isAdmin();
     }
   }

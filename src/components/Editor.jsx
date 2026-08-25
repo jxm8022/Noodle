@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { loadManifest, loadQuiz } from "../lib/loadTrivia.js";
 import { savePack, saveQuiz } from "../lib/dataApi.js";
 import { watchAuth, signInWithGoogle, signOutUser } from "../lib/auth.js";
+import { isCurrentUserAdmin } from "../lib/admin.js";
 import AdminsPanel from "./AdminsPanel.jsx";
 import {
   SCHEMA_VERSION,
@@ -29,6 +30,8 @@ export default function Editor() {
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState(null);
+  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [adminChecked, setAdminChecked] = useState(false);
 
   const [packMode, setPackMode] = useState("new"); // new | existing
   const [existingPackId, setExistingPackId] = useState("");
@@ -54,6 +57,21 @@ export default function Editor() {
       setAuthReady(true);
     });
   }, []);
+
+  // Check edit permissions whenever the signed-in user changes. Non-admins see
+  // only their UID (so they can request access) instead of the full editor.
+  useEffect(() => {
+    if (!user) {
+      setIsAdminUser(false);
+      setAdminChecked(true);
+      return;
+    }
+    setAdminChecked(false);
+    isCurrentUserAdmin(user).then((ok) => {
+      setIsAdminUser(ok);
+      setAdminChecked(true);
+    });
+  }, [user]);
 
   async function handleSignIn() {
     setAuthError(null);
@@ -107,6 +125,37 @@ export default function Editor() {
               {authError}
             </div>
           )}
+        </div>
+      </div>
+    );
+  }
+
+  if (!adminChecked) return <div className="status">Checking permissions...</div>;
+
+  if (!isAdminUser) {
+    return (
+      <div>
+        <h2 className="section-title">Add content</h2>
+        <div className="card">
+          <p className="small">
+            You&apos;re signed in, but you don&apos;t have permission to create or
+            edit content. Send your UID below to an admin to be added.
+          </p>
+          <div className="field">
+            <label>Your UID</label>
+            <input
+              type="text"
+              readOnly
+              value={user.uid}
+              onFocus={(e) => e.target.select()}
+            />
+          </div>
+          {user.email && (
+            <p className="small">Signed in as {user.email}</p>
+          )}
+          <button type="button" className="btn ghost" onClick={signOutUser}>
+            Sign out
+          </button>
         </div>
       </div>
     );
