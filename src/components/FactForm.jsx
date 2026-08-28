@@ -1,3 +1,4 @@
+import { forwardRef } from "react";
 import { optionId } from "../lib/authoring.js";
 
 const DIFFS = [
@@ -9,7 +10,8 @@ const DIFFS = [
 // Editor for a single fact. One card holds the shared question text plus up to
 // three answer formats (multiple choice / true-false / fill-in-the-blank), each
 // toggled on or off. Enabled formats are saved as questions sharing a factId.
-export default function FactForm({ index, value, onChange, onRemove }) {
+// Forwards its ref (the card div) so the Editor can scroll new cards into view.
+const FactForm = forwardRef(function FactForm({ index, value, onChange, onRemove }, ref) {
   const set = (patch) => onChange({ ...value, ...patch });
   const setFmt = (key, patch) =>
     onChange({ ...value, [key]: { ...value[key], ...patch } });
@@ -100,7 +102,7 @@ export default function FactForm({ index, value, onChange, onRemove }) {
   );
 
   return (
-    <div className="card">
+    <div className="card" ref={ref}>
       <div className="progress-row">
         <strong>
           Question {index + 1}
@@ -373,4 +375,6 @@ export default function FactForm({ index, value, onChange, onRemove }) {
       </div>
     </div>
   );
-}
+});
+
+export default FactForm;

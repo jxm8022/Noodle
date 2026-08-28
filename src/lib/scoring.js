@@ -32,6 +32,33 @@ export function isCorrect(question, answer) {
   }
 }
 
+// Human-readable text of a question's correct answer, for review screens.
+//   multiple-choice -> the correct option's text
+//   true-false      -> "True" / "False"; a false derived statement instead
+//                      shows the real (true) statement, e.g. the corrected
+//                      "An orange is orange." for the false "An orange is blue."
+//   free-text       -> accepted answers, comma-separated
+export function correctAnswerText(question) {
+  switch (question.type) {
+    case "multiple-choice": {
+      const opt = (question.options || []).find(
+        (o) => o.id === question.correctOptionId,
+      );
+      return opt ? opt.text : "";
+    }
+    case "true-false": {
+      if (!question.correctAnswer && question.correctStatement) {
+        return question.correctStatement;
+      }
+      return question.correctAnswer ? "True" : "False";
+    }
+    case "free-text":
+      return (question.acceptedAnswers || []).join(", ");
+    default:
+      return "";
+  }
+}
+
 // Scores a whole quiz given a map of questionId -> answer.
 // Returns totals plus a per-question breakdown.
 export function scoreQuiz(quiz, answers) {

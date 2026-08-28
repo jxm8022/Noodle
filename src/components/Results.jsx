@@ -6,6 +6,8 @@ function verdict(pct) {
   return "Ouch. Give it another go.";
 }
 
+import { correctAnswerText } from "../lib/scoring.js";
+
 export default function Results({ quiz, score, onReplay, onHome }) {
   return (
     <div className="card score">
@@ -22,7 +24,14 @@ export default function Results({ quiz, score, onReplay, onHome }) {
           return (
             <div className="review-item" key={q.id}>
               <span className={`dot ${r.correct ? "good" : "bad"}`} />
-              <span>{q.prompt}</span>
+              <div className="review-body">
+                <span>{q.prompt}</span>
+                {!r.correct && (
+                  <span className="review-answer">
+                    Correct answer: {correctAnswerText(q) || "—"}
+                  </span>
+                )}
+              </div>
             </div>
           );
         })}

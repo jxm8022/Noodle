@@ -74,23 +74,33 @@ body {
 
 .nav {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   justify-content: center;
   margin-top: 14px;
 }
 
+/* Nav tabs as pill buttons: visible border in both states so they clearly
+   read as clickable, not just text. */
 .nav a {
-  color: var(--muted);
+  color: var(--text);
   text-decoration: none;
   font-size: 0.85rem;
-  padding: 6px 14px;
+  font-weight: 600;
+  padding: 8px 18px;
   border-radius: 999px;
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.nav a:hover {
+  border-color: var(--accent-2);
 }
 
 .nav a.active {
   color: var(--accent);
-  border-color: var(--border);
+  border-color: var(--accent);
+  background: rgba(255, 156, 0, 0.12);
 }
 
 .section-title {
@@ -550,6 +560,17 @@ pre.export {
   padding: 10px 0;
   border-bottom: 1px solid var(--border);
   font-size: 0.9rem;
+}
+
+.review-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.review-answer {
+  color: var(--good);
+  font-size: 0.82rem;
 }
 
 .review-item:last-child {

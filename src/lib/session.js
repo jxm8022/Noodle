@@ -40,18 +40,37 @@ export function slotCount(questions, filters) {
 
 const DIFFICULTY_RANK = { easy: 0, medium: 1, hard: 2 };
 
+// Fisher-Yates shuffle. Option ids stay attached to their option objects, so
+// grading (which compares ids) is unaffected by display order.
+export function shuffled(array) {
+  const a = [...array];
+  for (let i = a.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
 // Picks one question per slot. mode "random" varies the format each play;
-// "hardest" always takes the toughest available variant.
+// "hardest" always takes the toughest available variant. Multiple-choice
+// options are shuffled per run so the correct answer isn't always in the same
+// position.
 export function buildQuestions(questions, filters, mode = "random") {
   return groupIntoSlots(questions, filters).map((variants) => {
-    if (variants.length === 1) return variants[0];
-    if (mode === "hardest") {
-      return variants.reduce((a, b) =>
+    let q;
+    if (variants.length === 1) {
+      q = variants[0];
+    } else if (mode === "hardest") {
+      q = variants.reduce((a, b) =>
         (DIFFICULTY_RANK[b.difficulty] ?? 0) > (DIFFICULTY_RANK[a.difficulty] ?? 0)
           ? b
           : a,
       );
+    } else {
+      q = variants[Math.floor(Math.random() * variants.length)];
     }
-    return variants[Math.floor(Math.random() * variants.length)];
+    return q.type === "multiple-choice"
+      ? { ...q, options: shuffled(q.options) }
+      : q;
   });
 }

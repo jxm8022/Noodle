@@ -265,12 +265,17 @@ export function buildFactQuestions(fact, assignId) {
       // One true/false statement per multiple-choice option: the template's
       // {answer} placeholder is replaced by the option text, and the statement
       // is true only when the filled-in option is the correct one. Each stored
-      // question keeps its template so the editor can reconstruct it.
+      // question keeps its template so the editor can reconstruct it, and the
+      // true statement so the results screen can show the real answer when a
+      // variant is false.
       const m = fact.mc;
       const filled = m.options
         .map((o, i) => ({ text: o.text.trim(), i }))
         .filter((o) => o.text);
       const correctFilled = filled.findIndex((o) => o.i === m.correctIndex);
+      const trueStatement = t.template
+        .split("{answer}")
+        .join(filled[correctFilled]?.text ?? "");
       for (let v = 0; v < filled.length; v += 1) {
         const prompt = t.template.split("{answer}").join(filled[v].text);
         const existing = (t.existingVariants || []).find((ev) => ev.prompt === prompt);
@@ -284,6 +289,7 @@ export function buildFactQuestions(fact, assignId) {
             category,
             correctAnswer: v === correctFilled,
             template: t.template,
+            correctStatement: trueStatement,
           }),
         );
       }

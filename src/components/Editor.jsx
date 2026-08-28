@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { subscribeManifest, loadQuiz } from "../lib/loadTrivia.js";
 import { savePack, saveQuiz, deletePack } from "../lib/dataApi.js";
 import { watchAuth, signInWithGoogle, signOutUser } from "../lib/auth.js";
@@ -47,6 +47,24 @@ export default function Editor() {
   const [status, setStatus] = useState(null); // { type, message }
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [scrollToIndex, setScrollToIndex] = useState(null); // card to scroll to after add
+
+  // Scroll the newest question card into view when one is added.
+  // NOTE: all hooks must stay ABOVE the early returns below (auth gate,
+  // admin gate, error/loading states). A hook after a conditional return
+  // breaks the Rules of Hooks and crashes the component with
+  // "Rendered more hooks than during the previous render".
+  const newCardRef = useRef(null);
+  useEffect(() => {
+    if (scrollToIndex != null) {
+      // Defer one frame so the new card is mounted and laid out.
+      const id = requestAnimationFrame(() => {
+        newCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        setScrollToIndex(null);
+      });
+      return () => cancelAnimationFrame(id);
+    }
+  }, [scrollToIndex, facts.length]);
 
   // Live manifest, same as the Play page: instant from cache, updates itself
   // when packs/quizzes change, so the dropdowns never go stale (including
@@ -70,11 +88,25 @@ export default function Editor() {
       setAdminChecked(true);
       return;
     }
+    let cancelled = false;
     setAdminChecked(false);
-    isCurrentUserAdmin(user).then((ok) => {
-      setIsAdminUser(ok);
-      setAdminChecked(true);
-    });
+    isCurrentUserAdmin(user)
+      .then((ok) => {
+        if (!cancelled) {
+          setIsAdminUser(ok);
+          setAdminChecked(true);
+        }
+      })
+      .catch(() => {
+        // Never leave the page stuck on "Checking permissions...".
+        if (!cancelled) {
+          setIsAdminUser(false);
+          setAdminChecked(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
 
   async function handleSignIn() {
@@ -351,6 +383,11 @@ export default function Editor() {
   const existingCount = facts.filter(isExistingFact).length;
   const newCount = facts.length - existingCount;
 
+  function addQuestion() {
+    setFacts((fs) => [...fs, emptyDraft()]);
+    setScrollToIndex(facts.length);
+  }
+
   return (
     <div>
       <h2 className="section-title">Add content</h2>
@@ -541,7 +578,7 @@ export default function Editor() {
           <button
             type="button"
             className="btn ghost small"
-            onClick={() => setFacts((fs) => [...fs, emptyDraft()])}
+            onClick={addQuestion}
           >
             + Add question
           </button>
@@ -564,6 +601,7 @@ export default function Editor() {
             }
             index={i}
             value={f}
+            ref={i === facts.length - 1 ? newCardRef : undefined}
             onChange={(v) => setFacts((fs) => fs.map((x, idx) => (idx === i ? v : x)))}
             onRemove={() => {
               if (isExistingFact(f) && !window.confirm("Delete this question? This cannot be undone after saving.")) {

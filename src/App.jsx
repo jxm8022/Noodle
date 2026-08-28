@@ -1,6 +1,9 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { subscribeManifest, loadQuiz } from "./lib/loadTrivia.js";
 import { scoreQuiz } from "./lib/scoring.js";
+import { slotCount } from "./lib/session.js";
+
+const ALL_FILTERS = { type: "all", difficulty: "all" };
 import PackList from "./components/PackList.jsx";
 import QuizList from "./components/QuizList.jsx";
 import QuizSetup from "./components/QuizSetup.jsx";
@@ -67,11 +70,15 @@ export default function App() {
       setLoading(true);
       const datas = await Promise.all(p.quizzes.map((e) => loadQuiz(e.file)));
       const questions = datas.flatMap((d) => d.questions);
+      // The Questions figure must match what a run actually asks: one variant
+      // per fact, not the raw count of stored question variants (a fact can
+      // have several true/false derivations but only one gets served).
+      const runQuestions = slotCount(questions, ALL_FILTERS);
       setQuiz({
         id: `${p.id}-all`,
         packId: p.id,
         title: `${p.title} (Whole Pack)`,
-        metadata: { Quizzes: datas.length, Questions: questions.length },
+        metadata: { Quizzes: datas.length, Questions: runQuestions },
         questions,
       });
       setSession(null);
@@ -140,6 +147,14 @@ export default function App() {
     backToPacks();
   }
 
+  // The Play nav link always starts fresh at the packs page, even mid-quiz.
+  function goPlay() {
+    backToPacks();
+    if (window.location.hash.includes("editor")) {
+      window.location.hash = "#play";
+    }
+  }
+
   // Leave a quiz mid-way. Confirm only when progress would be lost.
   function exitQuiz() {
     const inProgress = index > 0 || answeredCurrent;
@@ -162,7 +177,7 @@ export default function App() {
         </h1>
         <p>Use your noodle.</p>
         <nav className="nav">
-          <a href="#play" className={route === "play" ? "active" : ""}>
+          <a href="#play" className={route === "play" ? "active" : ""} onClick={goPlay}>
             Play
           </a>
           <a href="#editor" className={route === "editor" ? "active" : ""}>
