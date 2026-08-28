@@ -61,6 +61,7 @@ export default function QuizSetup({ quiz, onStart, onBack }) {
 
       <div className="card">
         <p className="prompt" style={{ marginBottom: metaEntries.length ? 16 : 0 }}>
+          {quiz.emoji ? `${quiz.emoji} ` : ""}
           {quiz.title}
         </p>
         {metaEntries.length > 0 && (

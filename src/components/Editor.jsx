@@ -46,7 +46,7 @@ export default function Editor() {
   const [quizMode, setQuizMode] = useState("new"); // existing | new (always required)
   const [existingQuizId, setExistingQuizId] = useState("");
   const [existingQuiz, setExistingQuiz] = useState(null); // loaded quiz data
-  const [newQuiz, setNewQuiz] = useState({ title: "", metadata: [] });
+  const [newQuiz, setNewQuiz] = useState({ title: "", emoji: "", description: "", metadata: [] });
 
   const [facts, setFacts] = useState([]);
 
@@ -161,7 +161,12 @@ export default function Editor() {
               value: String(value),
             }))
           : [];
-        setNewQuiz((prev) => ({ ...prev, metadata: metaRows }));
+        setNewQuiz((prev) => ({
+          ...prev,
+          emoji: data.emoji || "",
+          description: data.description || "",
+          metadata: metaRows,
+        }));
       })
       .catch((e) => setErr(e.message));
   }, [quizMode, existingQuizId, existingPackId, manifest]);
@@ -282,7 +287,7 @@ export default function Editor() {
       setExistingQuizId("");
       setExistingQuiz(null);
       setFacts([]);
-      setNewQuiz({ title: "", metadata: [] });
+      setNewQuiz({ title: "", emoji: "", description: "", metadata: [] });
     }
   }
 
@@ -301,7 +306,7 @@ export default function Editor() {
     setQuizMode("new");
     setExistingQuizId("");
     setExistingQuiz(null);
-    setNewQuiz({ title: "", metadata: [] });
+    setNewQuiz({ title: "", emoji: "", description: "", metadata: [] });
     setFacts([]);
   }
 
@@ -323,7 +328,7 @@ export default function Editor() {
       setExistingPackId("");
       setExistingQuiz(null);
       setFacts([]);
-      setNewQuiz({ title: "", metadata: [] });
+      setNewQuiz({ title: "", emoji: "", description: "", metadata: [] });
     } catch (e) {
       setStatus({ type: "error", message: e.message });
     } finally {
@@ -353,7 +358,7 @@ export default function Editor() {
       setExistingQuizId("");
       setExistingQuiz(null);
       setFacts([]);
-      setNewQuiz({ title: "", metadata: [] });
+      setNewQuiz({ title: "", emoji: "", description: "", metadata: [] });
       setQuizMode("new");
     } catch (e) {
       setStatus({ type: "error", message: e.message });
@@ -483,6 +488,12 @@ export default function Editor() {
         title: baseTitle,
         questions: built,
       };
+      if (newQuiz.emoji.trim()) {
+        quizDoc.emoji = newQuiz.emoji.trim();
+      }
+      if (newQuiz.description.trim()) {
+        quizDoc.description = newQuiz.description.trim();
+      }
       const meta = metadataObject(newQuiz.metadata);
       if (Object.keys(meta).length) quizDoc.metadata = meta;
 
@@ -762,13 +773,55 @@ export default function Editor() {
         )}
 
         {quizMode === "new" && (
+          <>
+            <div className="inline">
+              <div className="field">
+                <label>Emoji (optional)</label>
+                <input
+                  type="text"
+                  value={newQuiz.emoji}
+                  onChange={(e) => setNewQuiz({ ...newQuiz, emoji: e.target.value })}
+                  placeholder="🏛️"
+                />
+              </div>
+              <div className="field">
+                <label>Title</label>
+                <input
+                  type="text"
+                  value={newQuiz.title}
+                  onChange={(e) => setNewQuiz({ ...newQuiz, title: e.target.value })}
+                  placeholder="e.g. European Capitals"
+                />
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Emoji shown for existing quizzes too (new ones use the inline row
+            above so it sits next to Title like the pack form). */}
+        {quizMode === "existing" && existingQuiz && (
           <div className="field">
-            <label>Title</label>
+            <label>Emoji (optional)</label>
             <input
               type="text"
-              value={newQuiz.title}
-              onChange={(e) => setNewQuiz({ ...newQuiz, title: e.target.value })}
-              placeholder="e.g. European Capitals"
+              value={newQuiz.emoji}
+              onChange={(e) => setNewQuiz({ ...newQuiz, emoji: e.target.value })}
+              placeholder="🏛️"
+            />
+          </div>
+        )}
+
+        {/* Description shown for both new and existing quizzes */}
+        {(quizMode === "new" || (quizMode === "existing" && existingQuiz)) && (
+          <div className="field">
+            <label>Description (optional)</label>
+            <input
+              type="text"
+              value={newQuiz.description}
+              onChange={(e) =>
+                setNewQuiz({ ...newQuiz, description: e.target.value })
+              }
+              placeholder="e.g. Capitals from across the continent"
             />
           </div>
         )}

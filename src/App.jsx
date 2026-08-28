@@ -39,8 +39,29 @@ export default function App() {
   // Live manifest: renders instantly from Firestore's local cache, then
   // updates automatically as packs/quizzes change (e.g. added or deleted in
   // the Editor, or by another admin). No manual refresh needed anywhere.
+  //
+  // Safari can silently drop Firestore's websocket after the tab has been
+  // backgrounded, leaving the live listener quiet without raising an error
+  // (writes still work, so edits persist but the page stops hearing about
+  // them). To self-heal, the subscription is rebuilt whenever the tab
+  // becomes visible again — the new listener re-fires from cache instantly,
+  // then confirms against the server, so staleness can't survive a refocus.
   useEffect(() => {
-    return subscribeManifest(setManifest, (e) => setError(e.message));
+    let unsub = subscribeManifest(setManifest, (e) => setError(e.message));
+    const resync = () => {
+      unsub();
+      unsub = subscribeManifest(setManifest, (e) => setError(e.message));
+    };
+    const onVisible = () => {
+      if (!document.hidden) resync();
+    };
+    window.addEventListener("focus", resync);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", resync);
+      document.removeEventListener("visibilitychange", onVisible);
+      unsub();
+    };
   }, []);
 
   useEffect(() => {

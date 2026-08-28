@@ -72,11 +72,20 @@ export function subscribeManifest(onData, onError) {
               (quizSnap) => {
                 quizLists.set(
                   packDoc.id,
-                  quizSnap.docs.map((qd) => ({
-                    id: qd.id,
-                    title: qd.data().title || qd.id,
-                    file: `${packDoc.id}/${qd.id}`,
-                  })),
+                  quizSnap.docs.map((qd) => {
+                    const entry = {
+                      id: qd.id,
+                      title: qd.data().title || qd.id,
+                      file: `${packDoc.id}/${qd.id}`,
+                    };
+                    if (qd.data().description) {
+                      entry.description = qd.data().description;
+                    }
+                    if (qd.data().emoji) {
+                      entry.emoji = qd.data().emoji;
+                    }
+                    return entry;
+                  }),
                 );
                 assemble(packsSnap.docs);
               },

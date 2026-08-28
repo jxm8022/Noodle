@@ -60,8 +60,14 @@ export default function QuizList({ pack, onSelect, onSelectWhole, onBack }) {
           onClick={() => onSelect(quiz)}
         >
           <span>
-            <span className="title">{quiz.title}</span>
-            <span className="meta">{label(counts?.[quiz.id])}</span>
+            <span className="title">
+              {quiz.emoji ? `${quiz.emoji} ` : ""}
+              {quiz.title}
+            </span>
+            <span className="meta">
+              {quiz.description ? `${quiz.description} \u00b7 ` : ""}
+              {label(counts?.[quiz.id])}
+            </span>
           </span>
           <span className="badge">Quiz</span>
         </button>
