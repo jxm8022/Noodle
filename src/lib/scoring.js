@@ -8,12 +8,24 @@ function normalizeText(value, caseSensitive) {
 
 // Returns true when `answer` correctly answers `question`.
 // The shape of `answer` depends on the question type:
-//   multiple-choice -> option id (string)
-//   true-false      -> boolean
-//   free-text       -> typed string
+//   multiple-choice          -> option id (string)
+//   multi-select multiple-choice -> array of option ids (exact set match:
+//                               every correct option and no wrong ones)
+//   true-false               -> boolean
+//   free-text                -> typed string
 export function isCorrect(question, answer) {
   switch (question.type) {
     case "multiple-choice":
+      if (question.multiSelect) {
+        if (!Array.isArray(answer)) return false;
+        const given = new Set(answer);
+        const correct = new Set(question.correctOptionIds || []);
+        if (given.size !== correct.size) return false;
+        for (const id of given) {
+          if (!correct.has(id)) return false;
+        }
+        return true;
+      }
       return answer === question.correctOptionId;
 
     case "true-false":
@@ -41,10 +53,16 @@ export function isCorrect(question, answer) {
 export function correctAnswerText(question) {
   switch (question.type) {
     case "multiple-choice": {
-      const opt = (question.options || []).find(
-        (o) => o.id === question.correctOptionId,
-      );
-      return opt ? opt.text : "";
+      const ids = question.multiSelect
+        ? question.correctOptionIds || []
+        : [question.correctOptionId];
+      return ids
+        .map((id) => {
+          const opt = (question.options || []).find((o) => o.id === id);
+          return opt ? opt.text : null;
+        })
+        .filter(Boolean)
+        .join(" and ");
     }
     case "true-false": {
       if (!question.correctAnswer && question.correctStatement) {

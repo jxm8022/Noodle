@@ -4,14 +4,20 @@ import { isCorrect } from "../lib/scoring.js";
 
 // Renders one question of any type. Once the player commits an answer it locks,
 // shows feedback, and reports the answer + correctness up to the parent.
+// Multi-select MC ("select all that apply") answers are arrays of option ids.
 export default function QuestionCard({ question, onAnswered }) {
-  const [selected, setSelected] = useState(null); // option id | boolean
+  const multi = question.type === "multiple-choice" && question.multiSelect;
+  const [selected, setSelected] = useState(multi ? [] : null); // option id(s) | boolean
   const [typed, setTyped] = useState("");
   const [locked, setLocked] = useState(false);
 
   const answer = question.type === "free-text" ? typed : selected;
   const canSubmit =
-    question.type === "free-text" ? typed.trim().length > 0 : selected !== null;
+    question.type === "free-text"
+      ? typed.trim().length > 0
+      : multi
+        ? selected.length > 0
+        : selected !== null;
 
   function submit() {
     if (!canSubmit || locked) return;
@@ -35,12 +41,23 @@ export default function QuestionCard({ question, onAnswered }) {
 
       {question.type === "multiple-choice" && (
         <div className="options">
+          {multi && !locked && (
+            <p className="small" style={{ marginTop: 0 }}>
+              Select all that apply, then submit.
+            </p>
+          )}
           {question.options.map((opt) => {
+            const picked = multi ? selected.includes(opt.id) : opt.id === selected;
+            const isCorrectOption = multi
+              ? (question.correctOptionIds || []).includes(opt.id)
+              : opt.id === question.correctOptionId;
             let cls = "option";
             if (locked) {
-              if (opt.id === question.correctOptionId) cls += " correct";
-              else if (opt.id === selected) cls += " incorrect";
-            } else if (opt.id === selected) {
+              // Feedback always reveals the right answer(s); a picked wrong
+              // option is marked incorrect on top of that.
+              if (isCorrectOption) cls += " correct";
+              else if (picked) cls += " incorrect";
+            } else if (picked) {
               cls += " selected";
             }
             return (
@@ -48,7 +65,15 @@ export default function QuestionCard({ question, onAnswered }) {
                 key={opt.id}
                 className={cls}
                 disabled={locked}
-                onClick={() => setSelected(opt.id)}
+                onClick={() =>
+                  multi
+                    ? setSelected((ids) =>
+                        ids.includes(opt.id)
+                          ? ids.filter((x) => x !== opt.id)
+                          : [...ids, opt.id],
+                      )
+                    : setSelected(opt.id)
+                }
               >
                 {opt.text}
               </button>

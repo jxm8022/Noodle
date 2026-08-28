@@ -63,7 +63,8 @@ export function autoCapitalize(text) {
 // common format; the other two can be toggled on.
 export function emptyDraft() {
   return {
-    factId: "", // optional; auto-derived from the question text when blank
+    factId: "", // optional; groups RELATED questions on the play side
+    cardId: "", // optional; groups questions into ONE Add-content card
     question: "", // shared prompt used by multiple-choice and fill-in-the-blank
     category: "",
     explanation: "",
@@ -87,7 +88,12 @@ export function emptyDraft() {
       difficulty: "medium",
       points: 100,
       options: [{ text: "" }, { text: "" }, { text: "" }, { text: "" }],
-      correctIndex: 0,
+      // Which option(s) are correct, as indices into `options`. Single-select
+      // mode (multiSelect: false) uses exactly one; "select all that apply"
+      // mode marks every correct option.
+      multiSelect: false,
+      correctIndices: [0],
+      correctIndex: 0, // kept in sync as correctIndices[0]; legacy single mode
     },
     ft: {
       enabled: false,
@@ -100,23 +106,73 @@ export function emptyDraft() {
   };
 }
 
-// Groups stored questions into fact drafts. Questions sharing a `factId` merge
-// into one draft with the matching formats enabled; a question without a
-// `factId` becomes its own single-format draft. First-appearance order is kept.
+// Groups stored questions into fact drafts. Three properties, three jobs:
+//   cardId  -> which questions form ONE editor card (the Add-content grouping)
+//   factId  -> which questions are related for players (play-side slot
+//              grouping: at most one variant served per run)
+//   id      -> the stored question's unique id (React keys, grading)
+//
+// Loading rules:
+//   - Questions with a `cardId` group by it (authoritative: the card was
+//     saved as one unit). Two related questions share a factId but have
+//     different cardIds, so they load as two cards and stay related.
+//   - Legacy questions without a cardId fall back to the factId heuristic:
+//     different formats merge into one card; same-format collisions split
+//     into separate cards (keeping their factId so the relation survives).
+//   - Questions with neither become standalone cards.
 export function questionsToFacts(questions) {
   const order = [];
   const byKey = new Map();
   let solo = 0;
+  let dup = 0;
+
+  // Can `fact` take `q` into one of its format slots? A derived true/false
+  // variant merges when the TF slot is free (first variant) or already in
+  // derive mode (subsequent variants); a manual statement only into a free
+  // TF slot.
+  const accepts = (fact, q, derivedTf) =>
+    (q.type === "multiple-choice" && !fact.mc.enabled) ||
+    (q.type === "free-text" && !fact.ft.enabled) ||
+    (derivedTf && (!fact.tf.enabled || fact.tf.derive)) ||
+    (!derivedTf && q.type === "true-false" && !fact.tf.enabled);
 
   for (const q of questions || []) {
-    const key = q.factId ? `fact:${q.factId}` : `solo:${solo++}`;
-    let fact = byKey.get(key);
+    const derivedTf = q.type === "true-false" && !!q.template;
+    let key;
+    let fact = null;
+
+    if (q.cardId) {
+      key = `card:${q.cardId}`;
+      fact = byKey.get(key) || null;
+      if (fact && !accepts(fact, q, derivedTf)) {
+        // Defensive: a cardId collision with a full slot splits rather than
+        // overwrites.
+        key = `card:${q.cardId}#${++dup}`;
+        fact = null;
+      }
+    } else if (q.factId) {
+      const baseKey = `fact:${q.factId}`;
+      const existing = byKey.get(baseKey);
+      if (!existing || accepts(existing, q, derivedTf)) {
+        key = baseKey;
+        fact = existing || null;
+      } else {
+        // Same-format collision on a legacy factId: separate card, factId
+        // kept so the questions stay related on the play side.
+        key = `${baseKey}#${++dup}`;
+        fact = null;
+      }
+    } else {
+      key = `solo:${solo++}`;
+    }
+
     if (!fact) {
       fact = emptyDraft();
       // Start with every format off; enable only the ones actually present.
       fact.tf.enabled = false;
       fact.mc.enabled = false;
       fact.ft.enabled = false;
+      fact.cardId = q.cardId || "";
       fact.factId = q.factId || "";
       fact.category = q.category || "";
       byKey.set(key, fact);
@@ -167,15 +223,34 @@ export function questionsToFacts(questions) {
       if (!fact.question) fact.question = q.prompt || "";
       const options = (q.options || []).map((o) => ({ text: o.text }));
       while (options.length < 4) options.push({ text: "" });
-      const idx = (q.options || []).findIndex((o) => o.id === q.correctOptionId);
-      fact.mc = {
-        enabled: true,
-        existingId: q.id,
-        difficulty: q.difficulty || "medium",
-        points: q.points ?? 100,
-        options,
-        correctIndex: idx >= 0 ? idx : 0,
-      };
+      if (q.multiSelect) {
+        // "Select all that apply": correct ids arrive as an array.
+        const idxs = (q.correctOptionIds || [])
+          .map((id) => (q.options || []).findIndex((o) => o.id === id))
+          .filter((i) => i >= 0);
+        fact.mc = {
+          enabled: true,
+          existingId: q.id,
+          difficulty: q.difficulty || "medium",
+          points: q.points ?? 100,
+          options,
+          multiSelect: true,
+          correctIndices: idxs,
+          correctIndex: idxs[0] ?? 0,
+        };
+      } else {
+        const idx = (q.options || []).findIndex((o) => o.id === q.correctOptionId);
+        fact.mc = {
+          enabled: true,
+          existingId: q.id,
+          difficulty: q.difficulty || "medium",
+          points: q.points ?? 100,
+          options,
+          multiSelect: false,
+          correctIndices: [idx >= 0 ? idx : 0],
+          correctIndex: idx >= 0 ? idx : 0,
+        };
+      }
     } else if (q.type === "free-text") {
       if (!fact.question) fact.question = q.prompt || "";
       fact.ft = {
@@ -225,8 +300,16 @@ export function validateFact(fact) {
   if (fact.mc.enabled) {
     const filled = fact.mc.options.filter((o) => o.text.trim());
     if (filled.length < 2) return "multiple choice needs at least two options";
-    const correct = fact.mc.options[fact.mc.correctIndex];
-    if (!correct || !correct.text.trim()) return "mark a non-empty correct option";
+    if (fact.mc.multiSelect) {
+      const marked = fact.mc.correctIndices.filter(
+        (i) => fact.mc.options[i] && fact.mc.options[i].text.trim(),
+      );
+      if (marked.length === 0)
+        return "mark at least one correct option";
+    } else {
+      const correct = fact.mc.options[fact.mc.correctIndex];
+      if (!correct || !correct.text.trim()) return "mark a non-empty correct option";
+    }
   }
   if (fact.tf.enabled && !fact.tf.derive) {
     if (!fact.tf.statement.trim()) return "true/false needs a statement";
@@ -240,16 +323,24 @@ export function validateFact(fact) {
   return null;
 }
 
-// Expands a validated fact into one question object per enabled format.
+// Expands a fact card into one question object per enabled format.
 // `assignId(existingId)` returns `existingId` when set (preserving an edited
-// question's id) or a fresh id otherwise. Questions share a `factId` only when
-// the fact enables more than one format.
+// question's id) or a fresh id otherwise.
+//
+// Stamping rules:
+//   cardId -> always stamped (the Editor assigns one per card before calling
+//             this; falls back to a slug if unset, e.g. in tests)
+//   factId -> stamped when the card sets one explicitly (related questions),
+//             or automatically when the card enables more than one format
+//             (one fact asked in several ways).
 export function buildFactQuestions(fact, assignId) {
   const enabled = FORMATS.filter((k) => fact[k].enabled);
-  const factId =
-    (fact.factId || "").trim() ||
-    slugify(fact.question || fact.tf.statement || "fact");
-  const useFactId = enabled.length > 1;
+  const explicitFactId = (fact.factId || "").trim();
+  const cardKey =
+    (fact.cardId || "").trim() ||
+    slugify(fact.question || fact.tf.statement || "card");
+  const factId = explicitFactId || slugify(fact.question || fact.tf.statement || "fact");
+  const stampFactId = explicitFactId.length > 0 || enabled.length > 1;
 
   const category = fact.category.trim() || "general";
   const explanation = fact.explanation.trim();
@@ -259,7 +350,8 @@ export function buildFactQuestions(fact, assignId) {
       : null;
 
   const decorate = (q) => {
-    if (useFactId) q.factId = factId;
+    q.cardId = cardKey;
+    if (stampFactId) q.factId = factId;
     if (explanation) q.explanation = explanation;
     if (media) q.media = { ...media };
     return q;
@@ -270,22 +362,57 @@ export function buildFactQuestions(fact, assignId) {
   if (fact.tf.enabled) {
     const t = fact.tf;
     if (t.derive && fact.mc.enabled) {
-      // One true/false statement per multiple-choice option: the template's
-      // {answer} placeholder is replaced by the option text, and the statement
-      // is true only when the filled-in option is the correct one. Each stored
-      // question keeps its template so the editor can reconstruct it, and the
-      // true statement so the results screen can show the real answer when a
-      // variant is false.
+      // One true/false statement per combination of multiple-choice options.
+      // The template's {answer} placeholders are replaced by option text: a
+      // single placeholder yields one statement per option; a template with
+      // two placeholders (e.g. "{answer} and {answer} are K-pop groups") is
+      // only supported in "select all that apply" mode and yields one
+      // statement per ordered pair of *distinct* options, true when BOTH are
+      // correct options. Each stored question keeps its template so the
+      // editor can reconstruct it, and the true statement so the results
+      // screen can show the real answer when a variant is false.
       const m = fact.mc;
       const filled = m.options
         .map((o, i) => ({ text: o.text.trim(), i }))
         .filter((o) => o.text);
-      const correctFilled = filled.findIndex((o) => o.i === m.correctIndex);
-      const trueStatement = t.template
-        .split("{answer}")
-        .join(filled[correctFilled]?.text ?? "");
-      for (let v = 0; v < filled.length; v += 1) {
-        const prompt = t.template.split("{answer}").join(filled[v].text);
+      const correctSet = m.multiSelect
+        ? m.correctIndices
+        : [m.correctIndex];
+      const placeholderCount = (t.template.match(/\{answer\}/g) || []).length;
+      const fills =
+        placeholderCount >= 2 && m.multiSelect
+          ? // Ordered pairs of distinct options (a,b): "BTS and Stray Kids"
+            // and "Stray Kids and BTS" are separate variants that grade
+            // identically, so a run can present either order.
+            filled
+              .filter((a) => correctSet.includes(a.i))
+              .flatMap((a) =>
+                filled
+                  .filter((b) => b.i !== a.i)
+                  .map((b) => [a, b]),
+              )
+          : filled.map((o) => [o]);
+      const isTrue = (combo) => combo.every((o) => correctSet.includes(o.i));
+      // Fills the template's {answer} placeholders, left to right, from the
+      // given combination of option texts. If there are more placeholders
+      // than texts (e.g. a two-placeholder template in single-select mode),
+      // the last text repeats.
+      const fill = (template, texts) => {
+        let i = 0;
+        return template.replace(/\{answer\}/g, () => {
+          const text = texts[i];
+          if (i < texts.length - 1) i += 1;
+          return text ?? "";
+        });
+      };
+      // Statement shown on the results screen for a false variant: the first
+      // true statement (the template filled with correct options).
+      const firstTrue = fills.find((c) => isTrue(c));
+      const trueStatement = fill(t.template, firstTrue?.map((o) => o.text) ?? []);
+      for (const combo of fills) {
+        const prompt = fill(t.template, combo.map((o) => o.text));
+        // Reuse the stored variant's id when one exists for this exact
+        // statement, so re-saving doesn't fork new questions.
         const existing = (t.existingVariants || []).find((ev) => ev.prompt === prompt);
         out.push(
           decorate({
@@ -295,9 +422,40 @@ export function buildFactQuestions(fact, assignId) {
             difficulty: t.difficulty,
             points: Number(t.points) || 0,
             category,
-            correctAnswer: v === correctFilled,
+            correctAnswer: isTrue(combo),
             template: t.template,
             correctStatement: trueStatement,
+          }),
+        );
+      }
+    } else if (t.derive) {
+      // Derive mode without its multiple-choice partner (only possible when
+      // the stored data was edited outside the app). Emit the stored variants
+      // as plain true/false statements so no variant is silently dropped.
+      const variants = (t.existingVariants || []).filter((v) => v.id);
+      for (const v of variants) {
+        out.push(
+          decorate({
+            id: assignId(v.id),
+            type: "true-false",
+            prompt: v.prompt || t.statement.trim(),
+            difficulty: t.difficulty,
+            points: Number(t.points) || 0,
+            category,
+            correctAnswer: !!t.correctAnswer,
+          }),
+        );
+      }
+      if (variants.length === 0) {
+        out.push(
+          decorate({
+            id: assignId(t.existingId),
+            type: "true-false",
+            prompt: t.statement.trim(),
+            difficulty: t.difficulty,
+            points: Number(t.points) || 0,
+            category,
+            correctAnswer: !!t.correctAnswer,
           }),
         );
       }
@@ -322,19 +480,43 @@ export function buildFactQuestions(fact, assignId) {
       .map((o, i) => ({ text: o.text.trim(), i }))
       .filter((o) => o.text);
     const options = filled.map((o, idx) => ({ id: optionId(idx), text: o.text }));
-    const pos = filled.findIndex((o) => o.i === m.correctIndex);
-    out.push(
-      decorate({
-        id: assignId(m.existingId),
-        type: "multiple-choice",
-        prompt: fact.question.trim(),
-        difficulty: m.difficulty,
-        points: Number(m.points) || 0,
-        category,
-        options,
-        correctOptionId: optionId(pos >= 0 ? pos : 0),
-      }),
-    );
+    if (m.multiSelect) {
+      // "Select all that apply": correct ids as an array, remapped through the
+      // filled (non-empty) options like the single-select path.
+      const correctOptionIds = m.correctIndices
+        .filter((ci) => filled.some((o) => o.i === ci))
+        .map((ci) => {
+          const pos = filled.findIndex((o) => o.i === ci);
+          return optionId(pos >= 0 ? pos : 0);
+        });
+      out.push(
+        decorate({
+          id: assignId(m.existingId),
+          type: "multiple-choice",
+          multiSelect: true,
+          prompt: fact.question.trim(),
+          difficulty: m.difficulty,
+          points: Number(m.points) || 0,
+          category,
+          options,
+          correctOptionIds,
+        }),
+      );
+    } else {
+      const pos = filled.findIndex((o) => o.i === m.correctIndex);
+      out.push(
+        decorate({
+          id: assignId(m.existingId),
+          type: "multiple-choice",
+          prompt: fact.question.trim(),
+          difficulty: m.difficulty,
+          points: Number(m.points) || 0,
+          category,
+          options,
+          correctOptionId: optionId(pos >= 0 ? pos : 0),
+        }),
+      );
+    }
   }
 
   if (fact.ft.enabled) {

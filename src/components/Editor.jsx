@@ -17,6 +17,7 @@ import {
   autoCapitalize,
 } from "../lib/authoring.js";
 import FactForm from "./FactForm.jsx";
+import HelpModal from "./HelpModal.jsx";
 
 // Admin authoring tool. Reading content is public, but writing requires being
 // signed in as the admin (enforced by Firestore rules on the account's UID).
@@ -68,6 +69,7 @@ export default function Editor() {
   const [status, setStatus] = useState(null); // { type, message }
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [scrollToIndex, setScrollToIndex] = useState(null); // card to scroll to after add
 
   // Scroll the newest question card into view when one is added.
@@ -458,10 +460,25 @@ export default function Editor() {
         baseTitle = newQuiz.title.trim();
       }
 
+      // Every card gets a stable cardId (the Add-content grouping key) before
+      // questions are built. Existing cards carry theirs from the loaded
+      // questions; new cards derive one from the question text. factId stays
+      // the player-side "related questions" key and is stamped as-is.
+      const takenCards = new Set(facts.map((f) => f.cardId).filter(Boolean));
+      const cards = facts.map((f) => {
+        if ((f.cardId || "").trim()) return f;
+        const cardId = uniqueId(
+          slugify(f.question.trim() || f.tf.statement.trim() || "card"),
+          [...takenCards],
+        );
+        takenCards.add(cardId);
+        return { ...f, cardId };
+      });
+
       // Expand each fact into one question per enabled format. Existing
       // questions keep their IDs; new ones get the next `<quizId>-NNN` id.
       const usedIds = new Set();
-      for (const f of facts) {
+      for (const f of cards) {
         for (const key of ["tf", "mc", "ft"]) {
           if (f[key].enabled && f[key].existingId) usedIds.add(f[key].existingId);
         }
@@ -477,7 +494,7 @@ export default function Editor() {
         return id;
       };
       const built = [];
-      for (const f of facts) {
+      for (const f of cards) {
         built.push(...buildFactQuestions(f, assignId));
       }
 
@@ -526,12 +543,25 @@ export default function Editor() {
 
   return (
     <div>
-      <h2 className="section-title">Add content</h2>
+      <h2 className="section-title">
+        Add content
+        <button
+          type="button"
+          className="info-button"
+          onClick={() => setShowHelp(true)}
+          aria-label="How to fill out packs, quizzes, and questions"
+          title="How to add content"
+        >
+          <em>i</em>
+        </button>
+      </h2>
       <p className="small">
         Pick or create a pack, then a quiz (always required, choose an existing
         one or create a new one). Each question can offer several answer formats
         at once. IDs are generated for you.
       </p>
+
+      <HelpModal open={showHelp} onClose={() => setShowHelp(false)} />
 
       <div className="card">
         <div className="progress-row">

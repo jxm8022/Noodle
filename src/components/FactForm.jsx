@@ -71,19 +71,73 @@ const FactForm = forwardRef(function FactForm(
   const addOption = () => setFmt("mc", { options: [...mc.options, { text: "" }] });
   const removeOption = (i) => {
     const options = mc.options.filter((_, idx) => idx !== i);
-    const correctIndex = mc.correctIndex >= options.length ? 0 : mc.correctIndex;
-    setFmt("mc", { options, correctIndex });
+    const correctIndices = mc.correctIndices
+      .filter((ci) => ci !== i)
+      .map((ci) => (ci > i ? ci - 1 : ci));
+    const correctIndex = (correctIndices[0] ?? 0) >= options.length
+      ? 0
+      : correctIndices[0] ?? 0;
+    setFmt("mc", {
+      options,
+      correctIndices: correctIndices.length ? correctIndices : [0],
+      correctIndex,
+    });
+  };
+  // Mode switch keeps both representations in sync: single-select reads
+  // `correctIndex` (legacy shape), multi-select reads `correctIndices`.
+  const setMultiSelect = (multi) => {
+    if (multi === mc.multiSelect) return;
+    setFmt("mc", multi
+      ? { multiSelect: true, correctIndices: [mc.correctIndex] }
+      : {
+          multiSelect: false,
+          correctIndex: mc.correctIndices[0] ?? 0,
+          correctIndices: [mc.correctIndices[0] ?? 0],
+        });
+  };
+  const setCorrect = (i) =>
+    setFmt("mc", { correctIndex: i, correctIndices: [i] });
+  const toggleCorrect = (i) => {
+    const has = mc.correctIndices.includes(i);
+    const next = has
+      ? mc.correctIndices.filter((ci) => ci !== i)
+      : [...mc.correctIndices, i];
+    setFmt("mc", {
+      correctIndices: next,
+      correctIndex: next[0] ?? 0,
+    });
   };
 
-  // Live preview of the derived true/false statements (derive mode).
+  // Live preview of the derived true/false statements (derive mode). A
+  // template with two {answer} placeholders (only valid in multi-select mode)
+  // previews one statement per ordered pair of distinct options.
   const filledMc = mc.options
     .map((o, i) => ({ text: o.text.trim(), i }))
     .filter((o) => o.text);
+  const placeholderCount = (value.tf.template.match(/\{answer\}/g) || []).length;
+  const previewCombos =
+    placeholderCount >= 2 && mc.multiSelect
+      ? filledMc
+          .filter((a) => mc.correctIndices.includes(a.i))
+          .flatMap((a) =>
+            filledMc
+              .filter((b) => b.i !== a.i)
+              .map((b) => [a, b]),
+          )
+      : filledMc.map((o) => [o]);
+  const fillTemplate = (template, texts) => {
+    let i = 0;
+    return template.replace(/\{answer\}/g, () => {
+      const text = texts[i];
+      if (i < texts.length - 1) i += 1;
+      return text ?? "";
+    });
+  };
   const tfPreview =
-    value.tf.derive && value.tf.template.includes("{answer}")
-      ? filledMc.map((o) => ({
-          statement: value.tf.template.split("{answer}").join(o.text),
-          correct: o.i === mc.correctIndex,
+    value.tf.derive && placeholderCount > 0
+      ? previewCombos.map((combo) => ({
+          statement: fillTemplate(value.tf.template, combo.map((o) => o.text)),
+          correct: combo.every((o) => mc.correctIndices.includes(o.i)),
         }))
       : null;
 
@@ -266,15 +320,46 @@ const FactForm = forwardRef(function FactForm(
         {mc.enabled && (
           <>
             <div className="field">
-              <label>Options (select the correct one)</label>
+              <label>Selection mode</label>
+              <div className="chips">
+                <button
+                  type="button"
+                  className={`chip ${!mc.multiSelect ? "active" : ""}`}
+                  onClick={() => setMultiSelect(false)}
+                >
+                  Select one
+                </button>
+                <button
+                  type="button"
+                  className={`chip ${mc.multiSelect ? "active" : ""}`}
+                  onClick={() => setMultiSelect(true)}
+                >
+                  Select all that apply
+                </button>
+              </div>
+            </div>
+            <div className="field">
+              <label>
+                {mc.multiSelect
+                  ? "Options (mark every correct one)"
+                  : "Options (select the correct one)"}
+              </label>
               {mc.options.map((o, i) => (
                 <div className="option-row" key={i}>
-                  <input
-                    type="radio"
-                    name={`correct-${index}`}
-                    checked={mc.correctIndex === i}
-                    onChange={() => setFmt("mc", { correctIndex: i })}
-                  />
+                  {mc.multiSelect ? (
+                    <input
+                      type="checkbox"
+                      checked={mc.correctIndices.includes(i)}
+                      onChange={() => toggleCorrect(i)}
+                    />
+                  ) : (
+                    <input
+                      type="radio"
+                      name={`correct-${index}`}
+                      checked={mc.correctIndex === i}
+                      onChange={() => setCorrect(i)}
+                    />
+                  )}
                   <input
                     type="text"
                     value={o.text}
@@ -343,7 +428,9 @@ const FactForm = forwardRef(function FactForm(
                   <span className="small">
                     Use {"{answer}"} where an option goes. One true/false
                     statement is generated per option, and a variation is picked
-                    at random each run.
+                    at random each run. With two {"{answer}"} placeholders
+                    (select-all mode only), one statement is generated per
+                    ordered pair of options, true when both are correct ones.
                   </span>
                 </div>
                 {tfPreview && tfPreview.length > 0 && (
@@ -361,8 +448,8 @@ const FactForm = forwardRef(function FactForm(
                 )}
                 <p className="small">
                   Correct answer is automatic: <strong>True</strong> when the
-                  filled-in option is the correct one, <strong>False</strong>{" "}
-                  otherwise.
+                  filled-in option is a correct one (any marked option, in
+                  either selection mode), <strong>False</strong> otherwise.
                 </p>
               </>
             ) : (
