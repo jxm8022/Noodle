@@ -45,6 +45,7 @@ export function subscribeManifest(onData, onError) {
       };
       if (p.emoji) pack.emoji = p.emoji;
       if (p.description) pack.description = p.description;
+      if (p.topic) pack.topic = p.topic;
       packs.push(pack);
     }
     onData({ ...APP_INFO, packs });

@@ -1,19 +1,11 @@
 import { forwardRef, useState } from "react";
-import { optionId } from "../lib/authoring.js";
+import { optionId, autoCapitalize } from "../lib/authoring.js";
 
 const DIFFS = [
   ["easy", "Easy"],
   ["medium", "Medium"],
   ["hard", "Hard"],
 ];
-
-// Keeps categories tidy for the player-facing filter chips: every word starts
-// with a capital letter ("space facts" -> "Space Facts").
-function autoCapitalize(text) {
-  return text.replace(/\S+/g, (word) =>
-    word.length > 0 ? word[0].toUpperCase() + word.slice(1) : word,
-  );
-}
 
 // Editor for a single fact. One card holds the shared question text plus up to
 // three answer formats (multiple choice / true-false / fill-in-the-blank), each

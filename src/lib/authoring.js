@@ -51,6 +51,14 @@ export function optionId(i) {
   return String.fromCharCode(97 + i); // a, b, c, ...
 }
 
+// Keeps category/topic text tidy for player-facing filter chips: every word
+// starts with a capital letter ("space facts" -> "Space Facts").
+export function autoCapitalize(text) {
+  return text.replace(/\S+/g, (word) =>
+    word.length > 0 ? word[0].toUpperCase() + word.slice(1) : word,
+  );
+}
+
 // A blank fact draft. Multiple choice is enabled by default since it's the most
 // common format; the other two can be toggled on.
 export function emptyDraft() {

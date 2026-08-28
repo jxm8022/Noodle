@@ -14,6 +14,7 @@ import {
   emptyDraft,
   questionsToFacts,
   metadataObject,
+  autoCapitalize,
 } from "../lib/authoring.js";
 import FactForm from "./FactForm.jsx";
 
@@ -35,7 +36,12 @@ export default function Editor() {
 
   const [packMode, setPackMode] = useState("new"); // new | existing
   const [existingPackId, setExistingPackId] = useState("");
-  const [newPack, setNewPack] = useState({ title: "", emoji: "", description: "" });
+  const [newPack, setNewPack] = useState({ title: "", emoji: "", description: "", topic: "" });
+
+  // Editable copy of the selected existing pack's fields (title, emoji,
+  // description, topic). Kept in sync when the selection changes; saving
+  // writes all four fields (an emptied one is removed).
+  const [packEdits, setPackEdits] = useState(null);
 
   const [quizMode, setQuizMode] = useState("new"); // existing | new (always required)
   const [existingQuizId, setExistingQuizId] = useState("");
@@ -226,10 +232,48 @@ export default function Editor() {
 
   function selectExistingPack(packId) {
     setExistingPackId(packId);
-    // Changing packs invalidates the quiz selection.
+    // Changing packs invalidates the quiz selection and the pack edits.
     setExistingQuizId("");
     setExistingQuiz(null);
     setFacts([]);
+    const pack = manifest.packs.find((p) => p.id === packId);
+    setPackEdits(
+      pack
+        ? {
+            title: pack.title || "",
+            emoji: pack.emoji || "",
+            description: pack.description || "",
+            topic: pack.topic || "",
+          }
+        : null,
+    );
+  }
+
+  async function handleUpdatePack() {
+    if (!currentPack || !packEdits) return;
+    if (!packEdits.title.trim()) {
+      return setStatus({ type: "error", message: "Pack title is required." });
+    }
+    setSaving(true);
+    setStatus(null);
+    try {
+      const pack = {
+        id: currentPack.id,
+        title: packEdits.title.trim(),
+        emoji: packEdits.emoji.trim(),
+        description: packEdits.description.trim(),
+        topic: packEdits.topic.trim() ? autoCapitalize(packEdits.topic.trim()) : "",
+      };
+      await savePack(pack);
+      setStatus({
+        type: "success",
+        message: `Updated pack "${pack.title}".`,
+      });
+    } catch (e) {
+      setStatus({ type: "error", message: e.message });
+    } finally {
+      setSaving(false);
+    }
   }
 
   function selectQuizMode(mode) {
@@ -253,7 +297,7 @@ export default function Editor() {
   function resetForm() {
     setPackMode("new");
     setExistingPackId("");
-    setNewPack({ title: "", emoji: "", description: "" });
+    setNewPack({ title: "", emoji: "", description: "", topic: "" });
     setQuizMode("new");
     setExistingQuizId("");
     setExistingQuiz(null);
@@ -318,6 +362,45 @@ export default function Editor() {
     }
   }
 
+  // Assembles the pack document from the new-pack form fields (shared by
+  // full save and pack-only save).
+  function buildNewPackDoc(packId) {
+    const pack = { id: packId, title: newPack.title.trim() };
+    if (newPack.emoji.trim()) pack.emoji = newPack.emoji.trim();
+    if (newPack.description.trim()) pack.description = newPack.description.trim();
+    if (newPack.topic.trim()) pack.topic = autoCapitalize(newPack.topic.trim());
+    return pack;
+  }
+
+  // Creates just the pack document, with no quiz inside it. Useful for
+  // setting up packs (e.g. "Movies") before writing their quizzes.
+  async function savePackOnly() {
+    if (!user) {
+      return setStatus({ type: "error", message: "Sign in to save." });
+    }
+    if (!newPack.title.trim()) {
+      return setStatus({ type: "error", message: "New pack needs a title." });
+    }
+    setSaving(true);
+    setStatus(null);
+    try {
+      const packId = uniqueId(
+        slugify(newPack.title),
+        manifest.packs.map((p) => p.id),
+      );
+      await savePack(buildNewPackDoc(packId));
+      setStatus({
+        type: "success",
+        message: `Created pack "${newPack.title.trim()}". Pick it under Existing pack to add quizzes.`,
+      });
+      resetForm();
+    } catch (e) {
+      setStatus({ type: "error", message: e.message });
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function save() {
     setStatus(null);
 
@@ -336,9 +419,8 @@ export default function Editor() {
     if (quizMode === "existing" && !existingQuizId) {
       return setStatus({ type: "error", message: "Choose an existing quiz." });
     }
-    if (facts.length === 0) {
-      return setStatus({ type: "error", message: "A quiz needs at least one question." });
-    }
+    // A quiz may be saved with zero questions (empty questions array) so
+    // shells can be created ahead of time; empty out the validation loop.
     for (let i = 0; i < facts.length; i += 1) {
       const msg = validateFact(facts[i]);
       if (msg) return setStatus({ type: "error", message: `Question ${i + 1}: ${msg}` });
@@ -350,10 +432,7 @@ export default function Editor() {
       let packId;
       if (packMode === "new") {
         packId = uniqueId(slugify(newPack.title), manifest.packs.map((p) => p.id));
-        const pack = { id: packId, title: newPack.title.trim() };
-        if (newPack.emoji.trim()) pack.emoji = newPack.emoji.trim();
-        if (newPack.description.trim()) pack.description = newPack.description.trim();
-        await savePack(pack);
+        await savePack(buildNewPackDoc(packId));
       } else {
         packId = existingPackId;
       }
@@ -498,9 +577,71 @@ export default function Editor() {
                 ))}
               </select>
             </div>
-            {currentPack && (
-              <div className="field">
-                <label>Danger zone</label>
+            {currentPack && packEdits && (
+              <>
+                <p className="small" style={{ marginBottom: 10 }}>
+                  Edit pack details (title, emoji, description, topic):
+                </p>
+                <div className="field">
+                  <label>Title</label>
+                  <input
+                    type="text"
+                    value={packEdits.title}
+                    onChange={(e) =>
+                      setPackEdits({ ...packEdits, title: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="inline">
+                  <div className="field">
+                    <label>Emoji (optional)</label>
+                    <input
+                      type="text"
+                      value={packEdits.emoji}
+                      onChange={(e) =>
+                        setPackEdits({ ...packEdits, emoji: e.target.value })
+                      }
+                      placeholder="🌍"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Description (optional)</label>
+                    <input
+                      type="text"
+                      value={packEdits.description}
+                      onChange={(e) =>
+                        setPackEdits({ ...packEdits, description: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="field">
+                  <label>Topic (optional)</label>
+                  <input
+                    type="text"
+                    value={packEdits.topic}
+                    onChange={(e) =>
+                      setPackEdits({ ...packEdits, topic: autoCapitalize(e.target.value) })
+                    }
+                    placeholder="e.g. Movies, Shows, Geography"
+                  />
+                  <span className="small">
+                    Packs with the same topic group together under that filter
+                    chip on the packs page. Clear it to remove the topic.
+                  </span>
+                </div>
+                <div className="field">
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    disabled={saving || deleting}
+                    onClick={handleUpdatePack}
+                  >
+                    Update pack
+                  </button>
+                </div>
+                <div className="field">
+                  <label>Danger zone</label>
                 <button
                   type="button"
                   className="btn danger small"
@@ -510,7 +651,8 @@ export default function Editor() {
                   Delete pack{currentPack.quizzes.length > 0 ? ` + ${currentPack.quizzes.length} quiz${currentPack.quizzes.length === 1 ? "" : "zes"}` : ""}
                 </button>
               </div>
-            )}
+                </>
+              )}
           </>
         ) : (
           <>
@@ -544,6 +686,35 @@ export default function Editor() {
                   onChange={(e) => setNewPack({ ...newPack, description: e.target.value })}
                 />
               </div>
+            </div>
+            <div className="field">
+              <label>Topic (optional)</label>
+              <input
+                type="text"
+                value={newPack.topic}
+                onChange={(e) =>
+                  setNewPack({ ...newPack, topic: autoCapitalize(e.target.value) })
+                }
+                placeholder="e.g. Movies, Shows, Geography"
+              />
+              <span className="small">
+                Shown as a filter chip on the packs page so players can find
+                packs by topic.
+              </span>
+            </div>
+            <div className="field">
+              <button
+                type="button"
+                className="btn ghost small"
+                disabled={saving}
+                onClick={savePackOnly}
+              >
+                Save pack without a quiz
+              </button>
+              <span className="small">
+                Creates the pack now; add quizzes to it later via Existing
+                pack.
+              </span>
             </div>
           </>
         )}
@@ -648,8 +819,8 @@ export default function Editor() {
         {facts.length === 0 && (
           <p className="small">
             {quizMode === "existing"
-              ? "Select a quiz to load its questions, or add new ones."
-              : "No questions yet. Add one and enable the answer formats you want."}
+              ? "Select a quiz to load its questions, or add new ones. Saving with no questions empties the quiz."
+              : "No questions yet. Add some, or save now to create the quiz empty and fill it in later."}
           </p>
         )}
         {facts.map((f, i) => (
