@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { subscribeManifest, loadQuiz } from "../lib/loadTrivia.js";
-import { savePack, saveQuiz, deletePack } from "../lib/dataApi.js";
+import { savePack, saveQuiz, deletePack, deleteQuiz } from "../lib/dataApi.js";
 import { watchAuth, signInWithGoogle, signOutUser } from "../lib/auth.js";
 import { isCurrentUserAdmin } from "../lib/admin.js";
 import AdminsPanel from "./AdminsPanel.jsx";
@@ -43,6 +43,21 @@ export default function Editor() {
   const [newQuiz, setNewQuiz] = useState({ title: "", metadata: [] });
 
   const [facts, setFacts] = useState([]);
+
+  // Categories already used across loaded quizzes, offered as dropdown
+  // suggestions on the Category field.
+  const knownCategories = useMemo(() => {
+    const set = new Set();
+    if (existingQuiz?.questions) {
+      for (const q of existingQuiz.questions) {
+        if (q.category) set.add(q.category);
+      }
+    }
+    for (const f of facts) {
+      if (f.category) set.add(f.category);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [existingQuiz, facts]);
 
   const [status, setStatus] = useState(null); // { type, message }
   const [saving, setSaving] = useState(false);
@@ -265,6 +280,37 @@ export default function Editor() {
       setExistingQuiz(null);
       setFacts([]);
       setNewQuiz({ title: "", metadata: [] });
+    } catch (e) {
+      setStatus({ type: "error", message: e.message });
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  // Permanently removes the selected quiz and every question inside it. The
+  // pack itself (and its other quizzes) is untouched.
+  async function handleDeleteQuiz() {
+    if (!currentPack || !existingQuizId) return;
+    const quiz = currentPack.quizzes.find((q) => q.id === existingQuizId);
+    const title = quiz?.title || existingQuizId;
+    if (
+      !window.confirm(
+        `Delete quiz "${title}" and all of its questions? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+
+    setDeleting(true);
+    setStatus(null);
+    try {
+      await deleteQuiz(currentPack.id, existingQuizId);
+      setStatus({ type: "success", message: `Deleted quiz "${title}".` });
+      setExistingQuizId("");
+      setExistingQuiz(null);
+      setFacts([]);
+      setNewQuiz({ title: "", metadata: [] });
+      setQuizMode("new");
     } catch (e) {
       setStatus({ type: "error", message: e.message });
     } finally {
@@ -563,6 +609,22 @@ export default function Editor() {
             onChange={(metadata) => setNewQuiz({ ...newQuiz, metadata })}
           />
         )}
+
+        {/* Danger zone sits below metadata so destructive actions are the
+            last thing in the quiz card, away from the fields being edited. */}
+        {quizMode === "existing" && currentPack && existingQuizId && existingQuiz && (
+          <div className="field">
+            <label>Danger zone</label>
+            <button
+              type="button"
+              className="btn danger small"
+              disabled={saving || deleting}
+              onClick={handleDeleteQuiz}
+            >
+              Delete quiz + all its questions
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="card">
@@ -601,6 +663,7 @@ export default function Editor() {
             }
             index={i}
             value={f}
+            knownCategories={knownCategories}
             ref={i === facts.length - 1 ? newCardRef : undefined}
             onChange={(v) => setFacts((fs) => fs.map((x, idx) => (idx === i ? v : x)))}
             onRemove={() => {

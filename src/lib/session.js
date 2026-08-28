@@ -4,17 +4,28 @@
 // (e.g. true/false vs multiple-choice vs fill-in-the-blank). They collapse into
 // one "slot" so a fact appears at most once per run. Questions without a
 // `factId` are standalone and each get their own slot.
+//
+// Filters are multi-select: each is an array of allowed values, and an empty
+// array (or missing field) means "no restriction". A question matches when its
+// type, difficulty, AND category each fall inside the allowed lists. A plain
+// string is accepted as a one-value list.
+function inFilter(list, value) {
+  if (list == null) return true;
+  const allowed = Array.isArray(list) ? list : [list];
+  return allowed.length === 0 || allowed.includes(value);
+}
 
-function matchesFilters(q, { type, difficulty }) {
+function matchesFilters(q, { type, difficulty, category } = {}) {
   return (
-    (type === "all" || q.type === type) &&
-    (difficulty === "all" || q.difficulty === difficulty)
+    inFilter(type, q.type) &&
+    inFilter(difficulty, q.difficulty) &&
+    inFilter(category, q.category)
   );
 }
 
 // Returns an array of slots, each slot being an array of matching variants,
 // in first-appearance order.
-export function groupIntoSlots(questions, filters = { type: "all", difficulty: "all" }) {
+export function groupIntoSlots(questions, filters = {}) {
   const slots = [];
   const byFact = new Map();
   for (const q of questions) {

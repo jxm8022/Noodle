@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { loadQuiz } from "../lib/loadTrivia.js";
 import { slotCount } from "../lib/session.js";
 
-const ALL = { type: "all", difficulty: "all" };
+const ALL = {}; // empty filter = no restriction
 
 // Counts are computed from the quiz data (facts collapse to one question per
 // run), so this list always matches the setup screen and can't drift.

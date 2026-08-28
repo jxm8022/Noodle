@@ -3,7 +3,7 @@ import { subscribeManifest, loadQuiz } from "./lib/loadTrivia.js";
 import { scoreQuiz } from "./lib/scoring.js";
 import { slotCount } from "./lib/session.js";
 
-const ALL_FILTERS = { type: "all", difficulty: "all" };
+const ALL_FILTERS = {}; // empty filter = no restriction
 import PackList from "./components/PackList.jsx";
 import QuizList from "./components/QuizList.jsx";
 import QuizSetup from "./components/QuizSetup.jsx";

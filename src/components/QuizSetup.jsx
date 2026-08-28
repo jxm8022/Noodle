@@ -11,10 +11,13 @@ const DIFFICULTY_LABELS = { easy: "Easy", medium: "Medium", hard: "Hard" };
 const DIFFICULTY_ORDER = ["easy", "medium", "hard"];
 
 // Between picking a quiz and playing it: show metadata and let the player
-// narrow the run by question type and/or difficulty.
+// narrow the run by question type, difficulty, and/or category. Every filter
+// is multi-select: pick any combination (e.g. easy+hard), and an empty
+// selection means "all".
 export default function QuizSetup({ quiz, onStart, onBack }) {
-  const [type, setType] = useState("all");
-  const [difficulty, setDifficulty] = useState("all");
+  const [types, setTypes] = useState([]);
+  const [difficulties, setDifficulties] = useState([]);
+  const [categories, setCategories] = useState([]);
 
   const availableTypes = useMemo(
     () => [...new Set(quiz.questions.map((q) => q.type))],
@@ -24,12 +27,26 @@ export default function QuizSetup({ quiz, onStart, onBack }) {
     () => DIFFICULTY_ORDER.filter((d) => quiz.questions.some((q) => q.difficulty === d)),
     [quiz],
   );
+  const availableCategories = useMemo(
+    () => [...new Set(quiz.questions.map((q) => q.category).filter(Boolean))].sort(),
+    [quiz],
+  );
 
   // One question per fact, so the count reflects the actual run length.
-  const count = useMemo(
-    () => slotCount(quiz.questions, { type, difficulty }),
-    [quiz, type, difficulty],
+  const filters = useMemo(
+    () => ({ type: types, difficulty: difficulties, category: categories }),
+    [types, difficulties, categories],
   );
+  const count = useMemo(
+    () => slotCount(quiz.questions, filters),
+    [quiz, filters],
+  );
+
+  function toggle(list, setList, value) {
+    setList(
+      list.includes(value) ? list.filter((v) => v !== value) : [...list, value],
+    );
+  }
 
   const metaEntries = quiz.metadata ? Object.entries(quiz.metadata) : [];
 
@@ -61,13 +78,16 @@ export default function QuizSetup({ quiz, onStart, onBack }) {
       <div className="card">
         {availableTypes.length > 1 && (
           <div className="setup-section">
-            <span className="setup-label">Question type</span>
+            <span className="setup-label">
+              Question type{types.length > 0 ? ` (${types.length} selected)` : " · all"}
+            </span>
             <div className="chips">
-              <Chip active={type === "all"} onClick={() => setType("all")}>
-                All
-              </Chip>
               {availableTypes.map((t) => (
-                <Chip key={t} active={type === t} onClick={() => setType(t)}>
+                <Chip
+                  key={t}
+                  active={types.includes(t)}
+                  onClick={() => toggle(types, setTypes, t)}
+                >
                   {TYPE_LABELS[t] || t}
                 </Chip>
               ))}
@@ -77,18 +97,38 @@ export default function QuizSetup({ quiz, onStart, onBack }) {
 
         {availableDifficulties.length > 1 && (
           <div className="setup-section">
-            <span className="setup-label">Difficulty</span>
+            <span className="setup-label">
+              Difficulty
+              {difficulties.length > 0 ? ` (${difficulties.length} selected)` : " · all"}
+            </span>
             <div className="chips">
-              <Chip active={difficulty === "all"} onClick={() => setDifficulty("all")}>
-                All
-              </Chip>
               {availableDifficulties.map((d) => (
                 <Chip
                   key={d}
-                  active={difficulty === d}
-                  onClick={() => setDifficulty(d)}
+                  active={difficulties.includes(d)}
+                  onClick={() => toggle(difficulties, setDifficulties, d)}
                 >
                   {DIFFICULTY_LABELS[d] || d}
+                </Chip>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {availableCategories.length > 1 && (
+          <div className="setup-section">
+            <span className="setup-label">
+              Category
+              {categories.length > 0 ? ` (${categories.length} selected)` : " · all"}
+            </span>
+            <div className="chips">
+              {availableCategories.map((c) => (
+                <Chip
+                  key={c}
+                  active={categories.includes(c)}
+                  onClick={() => toggle(categories, setCategories, c)}
+                >
+                  {c}
                 </Chip>
               ))}
             </div>
@@ -105,7 +145,7 @@ export default function QuizSetup({ quiz, onStart, onBack }) {
           <button
             className="btn primary"
             disabled={count === 0}
-            onClick={() => onStart(buildQuestions(quiz.questions, { type, difficulty }))}
+            onClick={() => onStart(buildQuestions(quiz.questions, filters))}
           >
             Start
           </button>

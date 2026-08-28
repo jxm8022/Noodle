@@ -1,4 +1,4 @@
-import { forwardRef } from "react";
+import { forwardRef, useState } from "react";
 import { optionId } from "../lib/authoring.js";
 
 const DIFFS = [
@@ -7,11 +7,31 @@ const DIFFS = [
   ["hard", "Hard"],
 ];
 
+// Keeps categories tidy for the player-facing filter chips: every word starts
+// with a capital letter ("space facts" -> "Space Facts").
+function autoCapitalize(text) {
+  return text.replace(/\S+/g, (word) =>
+    word.length > 0 ? word[0].toUpperCase() + word.slice(1) : word,
+  );
+}
+
 // Editor for a single fact. One card holds the shared question text plus up to
 // three answer formats (multiple choice / true-false / fill-in-the-blank), each
 // toggled on or off. Enabled formats are saved as questions sharing a factId.
 // Forwards its ref (the card div) so the Editor can scroll new cards into view.
-const FactForm = forwardRef(function FactForm({ index, value, onChange, onRemove }, ref) {
+const FactForm = forwardRef(function FactForm(
+  { index, value, onChange, onRemove, knownCategories = [] },
+  ref,
+) {
+  const [showCustomCategory, setShowCustomCategory] = useState(false);
+  // Existing questions start collapsed to keep long lists scannable; a click
+  // on the header expands the full editor. New questions always render open.
+  const [expanded, setExpanded] = useState(
+    !value.tf.existingId &&
+      !value.mc.existingId &&
+      !value.ft.existingId &&
+      (value.tf.existingVariants || []).length === 0,
+  );
   const set = (patch) => onChange({ ...value, ...patch });
   const setFmt = (key, patch) =>
     onChange({ ...value, [key]: { ...value[key], ...patch } });
@@ -34,6 +54,23 @@ const FactForm = forwardRef(function FactForm({ index, value, onChange, onRemove
     !!value.mc.existingId ||
     !!value.ft.existingId ||
     (value.tf.existingVariants || []).length > 0;
+
+  // One-line summary shown when the card is collapsed.
+  const formatSummary = [
+    value.mc.enabled ? "Multiple choice" : null,
+    value.tf.enabled
+      ? value.tf.derive
+        ? `True/false (${(value.tf.existingVariants || []).filter(Boolean).length || "multiple"} variations)`
+        : "True/false"
+      : null,
+    value.ft.enabled ? "Fill in the blank" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const headline =
+    value.question.trim() ||
+    value.tf.statement.trim() ||
+    "(untitled question)";
 
   // Multiple-choice option helpers.
   const mc = value.mc;
@@ -103,18 +140,50 @@ const FactForm = forwardRef(function FactForm({ index, value, onChange, onRemove
 
   return (
     <div className="card" ref={ref}>
-      <div className="progress-row">
-        <strong>
-          Question {index + 1}
-          <span className="badge" style={{ marginLeft: 8 }}>
-            {isExisting ? "Existing" : "New"}
+      <button
+        type="button"
+        className={`card-toggle ${expanded ? "" : "collapsed"}`}
+        onClick={() => setExpanded((e) => !e)}
+        aria-expanded={expanded}
+      >
+        <span className="card-toggle-title">
+          <span className="chevron">{expanded ? "▾" : "▸"}</span>
+          <strong>
+            Question {index + 1}
+            <span className="badge" style={{ marginLeft: 8 }}>
+              {isExisting ? "Existing" : "New"}
+            </span>
+          </strong>
+          <span className="small" style={{ marginLeft: 12, flex: 1, textAlign: "left" }}>
+            {headline}
+            {formatSummary && (
+              <span className="muted-sep"> — {formatSummary}</span>
+            )}
+            {value.category && ` · ${value.category}`}
           </span>
-        </strong>
-        <button type="button" className="btn ghost small" onClick={onRemove}>
+        </span>
+        <span
+          className="btn ghost small"
+          role="button"
+          tabIndex={0}
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.stopPropagation();
+              e.preventDefault();
+              onRemove();
+            }
+          }}
+        >
           {isExisting ? "Delete" : "Remove"}
-        </button>
-      </div>
+        </span>
+      </button>
 
+      {expanded && (
+        <>
       <div className="field">
         <label>Question</label>
         <textarea
@@ -128,12 +197,60 @@ const FactForm = forwardRef(function FactForm({ index, value, onChange, onRemove
       <div className="inline">
         <div className="field">
           <label>Category</label>
-          <input
-            type="text"
-            value={value.category}
-            onChange={(e) => set({ category: e.target.value })}
-            placeholder="general"
-          />
+          {knownCategories.length > 0 ? (
+            <>
+              <select
+                value={knownCategories.includes(value.category) ? value.category : ""}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v === "__custom__") {
+                    setShowCustomCategory(true);
+                    set({ category: "" });
+                  } else {
+                    setShowCustomCategory(false);
+                    set({ category: v });
+                  }
+                }}
+              >
+                <option value="" disabled>
+                  {value.category ? value.category : "Select or type new..."}
+                </option>
+                {knownCategories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+                {!knownCategories.includes(value.category) && value.category && (
+                  <option value={value.category}>{value.category}</option>
+                )}
+                <option value="__custom__">Type a new category...</option>
+              </select>
+              {/* Free-text input appears when the admin picks "Type a new category..." */}
+              {showCustomCategory && (
+                <input
+                  type="text"
+                  autoFocus
+                  value={value.category}
+                  onChange={(e) => set({ category: autoCapitalize(e.target.value) })}
+                  placeholder="e.g. Space Facts"
+                  style={{ marginTop: 8 }}
+                />
+              )}
+            </>
+          ) : (
+            <input
+              type="text"
+              value={value.category}
+              onChange={(e) => set({ category: autoCapitalize(e.target.value) })}
+              placeholder="general"
+            />
+          )}
+          {knownCategories.length > 0 && !showCustomCategory && (
+            <span className="small">
+              Pick an existing category or choose &ldquo;Type a new
+              category&rdquo; to add one.
+            </span>
+          )}
         </div>
         <div className="field">
           <label>Fact id (optional)</label>
@@ -373,6 +490,8 @@ const FactForm = forwardRef(function FactForm({ index, value, onChange, onRemove
           placeholder="Shown after answering"
         />
       </div>
+        </>
+      )}
     </div>
   );
 });

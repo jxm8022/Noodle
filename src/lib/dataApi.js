@@ -35,6 +35,13 @@ export async function deletePack(packId) {
   await batch.commit();
 }
 
+// Deletes a single quiz (and with it all of its questions, which are embedded
+// in the quiz document). No pack cleanup needed — the pack keeps its other
+// quizzes.
+export async function deleteQuiz(packId, quizId) {
+  await deleteDoc(doc(db, "packs", packId, "quizzes", quizId));
+}
+
 // --- Admin allowlist (docs in the `admins` collection, keyed by Auth UID) ---
 // The owner (see firestore.rules) is always an admin and won't appear here.
 
