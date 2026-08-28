@@ -13,10 +13,25 @@ export default function FactForm({ index, value, onChange, onRemove }) {
   const set = (patch) => onChange({ ...value, ...patch });
   const setFmt = (key, patch) =>
     onChange({ ...value, [key]: { ...value[key], ...patch } });
-  const toggle = (key) => setFmt(key, { enabled: !value[key].enabled });
+  const toggle = (key) => {
+    // Turning multiple choice off breaks true/false derivation, so fall back
+    // to a single manually-written statement in the same update.
+    if (key === "mc" && value.mc.enabled && value.tf.derive) {
+      onChange({
+        ...value,
+        mc: { ...value.mc, enabled: false },
+        tf: { ...value.tf, derive: false },
+      });
+      return;
+    }
+    setFmt(key, { enabled: !value[key].enabled });
+  };
 
   const isExisting =
-    !!value.tf.existingId || !!value.mc.existingId || !!value.ft.existingId;
+    !!value.tf.existingId ||
+    !!value.mc.existingId ||
+    !!value.ft.existingId ||
+    (value.tf.existingVariants || []).length > 0;
 
   // Multiple-choice option helpers.
   const mc = value.mc;
@@ -28,6 +43,18 @@ export default function FactForm({ index, value, onChange, onRemove }) {
     const correctIndex = mc.correctIndex >= options.length ? 0 : mc.correctIndex;
     setFmt("mc", { options, correctIndex });
   };
+
+  // Live preview of the derived true/false statements (derive mode).
+  const filledMc = mc.options
+    .map((o, i) => ({ text: o.text.trim(), i }))
+    .filter((o) => o.text);
+  const tfPreview =
+    value.tf.derive && value.tf.template.includes("{answer}")
+      ? filledMc.map((o) => ({
+          statement: value.tf.template.split("{answer}").join(o.text),
+          correct: o.i === mc.correctIndex,
+        }))
+      : null;
 
   // Fill-in-the-blank answer helpers.
   const ft = value.ft;
@@ -171,33 +198,93 @@ export default function FactForm({ index, value, onChange, onRemove }) {
         </label>
         {value.tf.enabled && (
           <>
-            <div className="field">
-              <label>Statement</label>
-              <textarea
-                value={value.tf.statement}
-                onChange={(e) => setFmt("tf", { statement: e.target.value })}
-                placeholder="e.g. Robert Wise directed Star Trek: The Motion Picture."
-              />
-            </div>
-            <div className="field">
-              <label>Correct answer</label>
-              <div className="chips">
-                <button
-                  type="button"
-                  className={`chip ${value.tf.correctAnswer === true ? "active" : ""}`}
-                  onClick={() => setFmt("tf", { correctAnswer: true })}
-                >
-                  True
-                </button>
-                <button
-                  type="button"
-                  className={`chip ${value.tf.correctAnswer === false ? "active" : ""}`}
-                  onClick={() => setFmt("tf", { correctAnswer: false })}
-                >
-                  False
-                </button>
+            {mc.enabled && (
+              <div className="field">
+                <label>True/false style</label>
+                <div className="chips">
+                  <button
+                    type="button"
+                    className={`chip ${!value.tf.derive ? "active" : ""}`}
+                    onClick={() => setFmt("tf", { derive: false })}
+                  >
+                    Single statement
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip ${value.tf.derive ? "active" : ""}`}
+                    onClick={() => setFmt("tf", { derive: true })}
+                  >
+                    Derive from options
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
+
+            {value.tf.derive && mc.enabled ? (
+              <>
+                <div className="field">
+                  <label>Statement template</label>
+                  <textarea
+                    value={value.tf.template}
+                    onChange={(e) => setFmt("tf", { template: e.target.value })}
+                    placeholder="e.g. An orange is {answer}."
+                  />
+                  <span className="small">
+                    Use {"{answer}"} where an option goes. One true/false
+                    statement is generated per option, and a variation is picked
+                    at random each run.
+                  </span>
+                </div>
+                {tfPreview && tfPreview.length > 0 && (
+                  <div className="field">
+                    <label>Preview</label>
+                    {tfPreview.map((p, i) => (
+                      <div className="option-row" key={i}>
+                        <span className="small" style={{ flex: 1 }}>
+                          &ldquo;{p.statement}&rdquo;
+                        </span>
+                        <span className="badge">{p.correct ? "True" : "False"}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="small">
+                  Correct answer is automatic: <strong>True</strong> when the
+                  filled-in option is the correct one, <strong>False</strong>{" "}
+                  otherwise.
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="field">
+                  <label>Statement</label>
+                  <textarea
+                    value={value.tf.statement}
+                    onChange={(e) => setFmt("tf", { statement: e.target.value })}
+                    placeholder="e.g. Robert Wise directed Star Trek: The Motion Picture."
+                  />
+                </div>
+                <div className="field">
+                  <label>Correct answer</label>
+                  <div className="chips">
+                    <button
+                      type="button"
+                      className={`chip ${value.tf.correctAnswer === true ? "active" : ""}`}
+                      onClick={() => setFmt("tf", { correctAnswer: true })}
+                    >
+                      True
+                    </button>
+                    <button
+                      type="button"
+                      className={`chip ${value.tf.correctAnswer === false ? "active" : ""}`}
+                      onClick={() => setFmt("tf", { correctAnswer: false })}
+                    >
+                      False
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
             {scoring("tf")}
           </>
         )}

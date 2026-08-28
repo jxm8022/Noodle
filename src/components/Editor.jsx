@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { loadManifest, loadQuiz } from "../lib/loadTrivia.js";
-import { savePack, saveQuiz } from "../lib/dataApi.js";
+import { subscribeManifest, loadQuiz } from "../lib/loadTrivia.js";
+import { savePack, saveQuiz, deletePack } from "../lib/dataApi.js";
 import { watchAuth, signInWithGoogle, signOutUser } from "../lib/auth.js";
 import { isCurrentUserAdmin } from "../lib/admin.js";
 import AdminsPanel from "./AdminsPanel.jsx";
@@ -46,9 +46,13 @@ export default function Editor() {
 
   const [status, setStatus] = useState(null); // { type, message }
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
+  // Live manifest, same as the Play page: instant from cache, updates itself
+  // when packs/quizzes change, so the dropdowns never go stale (including
+  // right after deleting a pack).
   useEffect(() => {
-    loadManifest().then(setManifest).catch((e) => setErr(e.message));
+    return subscribeManifest(setManifest, (e) => setErr(e.message));
   }, []);
 
   useEffect(() => {
@@ -210,6 +214,32 @@ export default function Editor() {
     setFacts([]);
   }
 
+  // Permanently removes the selected pack, all of its quizzes, and every
+  // question inside them.
+  async function handleDeletePack() {
+    if (!currentPack) return;
+    const count = currentPack.quizzes.length;
+    const msg = count > 0
+      ? `Delete pack "${currentPack.title}" and its ${count} quiz${count === 1 ? "" : "zes"}? All questions in them will be permanently removed. This cannot be undone.`
+      : `Delete empty pack "${currentPack.title}"? This cannot be undone.`;
+    if (!window.confirm(msg)) return;
+
+    setDeleting(true);
+    setStatus(null);
+    try {
+      await deletePack(currentPack.id);
+      setStatus({ type: "success", message: `Deleted pack "${currentPack.title}".` });
+      setExistingPackId("");
+      setExistingQuiz(null);
+      setFacts([]);
+      setNewQuiz({ title: "", metadata: [] });
+    } catch (e) {
+      setStatus({ type: "error", message: e.message });
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   async function save() {
     setStatus(null);
 
@@ -273,6 +303,10 @@ export default function Editor() {
         for (const key of ["tf", "mc", "ft"]) {
           if (f[key].enabled && f[key].existingId) usedIds.add(f[key].existingId);
         }
+        // Derived true/false variants each carry their own stored id.
+        for (const v of f.tf.existingVariants || []) {
+          if (v.id) usedIds.add(v.id);
+        }
       }
       const assignId = (existingId) => {
         if (existingId) return existingId;
@@ -301,8 +335,6 @@ export default function Editor() {
         type: "success",
         message: `Saved to Firestore: packs/${packId}/quizzes/${quizId}`,
       });
-      const fresh = await loadManifest();
-      setManifest(fresh);
       resetForm();
     } catch (e) {
       setStatus({ type: "error", message: e.message });
@@ -312,7 +344,10 @@ export default function Editor() {
   }
 
   const isExistingFact = (f) =>
-    !!f.tf.existingId || !!f.mc.existingId || !!f.ft.existingId;
+    !!f.tf.existingId ||
+    !!f.mc.existingId ||
+    !!f.ft.existingId ||
+    (f.tf.existingVariants || []).length > 0;
   const existingCount = facts.filter(isExistingFact).length;
   const newCount = facts.length - existingCount;
 
@@ -368,17 +403,32 @@ export default function Editor() {
         </div>
 
         {packMode === "existing" ? (
-          <div className="field">
-            <label>Choose pack</label>
-            <select value={existingPackId} onChange={(e) => selectExistingPack(e.target.value)}>
-              <option value="">Select...</option>
-              {manifest.packs.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
-          </div>
+          <>
+            <div className="field">
+              <label>Choose pack</label>
+              <select value={existingPackId} onChange={(e) => selectExistingPack(e.target.value)}>
+                <option value="">Select...</option>
+                {manifest.packs.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {currentPack && (
+              <div className="field">
+                <label>Danger zone</label>
+                <button
+                  type="button"
+                  className="btn danger small"
+                  disabled={saving || deleting}
+                  onClick={handleDeletePack}
+                >
+                  Delete pack{currentPack.quizzes.length > 0 ? ` + ${currentPack.quizzes.length} quiz${currentPack.quizzes.length === 1 ? "" : "zes"}` : ""}
+                </button>
+              </div>
+            )}
+          </>
         ) : (
           <>
             <div className="field">
@@ -505,7 +555,13 @@ export default function Editor() {
         )}
         {facts.map((f, i) => (
           <FactForm
-            key={f.mc.existingId || f.tf.existingId || f.ft.existingId || `new-${i}`}
+            key={
+              f.mc.existingId ||
+              f.tf.existingId ||
+              f.ft.existingId ||
+              f.tf.existingVariants?.[0]?.id ||
+              `new-${i}`
+            }
             index={i}
             value={f}
             onChange={(v) => setFacts((fs) => fs.map((x, idx) => (idx === i ? v : x)))}

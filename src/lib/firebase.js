@@ -1,9 +1,11 @@
 // Firebase app + Firestore initialization.
 // Config comes from VITE_FIREBASE_* env vars (see .env). These values are
 // client identifiers, not secrets; access is controlled by Firestore rules.
+//
+// Auth lives in firebase-auth.js (not here) so that the Firebase Auth SDK is
+// only bundled into the lazily-loaded Editor chunk; players never download it.
 import { initializeApp } from "firebase/app";
 import { getFirestore } from "firebase/firestore";
-import { getAuth, GoogleAuthProvider } from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -24,5 +26,3 @@ if (missing.length) {
 
 export const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app);
-export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();

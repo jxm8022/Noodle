@@ -64,11 +64,14 @@ export function emptyDraft() {
     mediaAlt: "",
     tf: {
       enabled: false,
-      existingId: null,
-      statement: "",
+      existingId: null, // manual mode: the stored statement question's id
+      existingVariants: [], // derive mode: [{ id, prompt }] of stored derived questions
+      derive: false, // derive true/false statements from the MC options
+      statement: "", // manual mode prompt
+      template: "", // derive mode prompt; must contain {answer}
       difficulty: "easy",
       points: 50,
-      correctAnswer: true,
+      correctAnswer: true, // manual mode only
     },
     mc: {
       enabled: true,
@@ -121,14 +124,37 @@ export function questionsToFacts(questions) {
     }
 
     if (q.type === "true-false") {
-      fact.tf = {
-        enabled: true,
-        existingId: q.id,
-        statement: q.prompt || "",
-        difficulty: q.difficulty || "easy",
-        points: q.points ?? 50,
-        correctAnswer: q.correctAnswer ?? true,
-      };
+      if (q.template) {
+        // A derived variant (generated from the MC options via a template).
+        // Keep template/scoring from the first variant and collect every
+        // variant so its id survives a save round-trip.
+        if (!fact.tf.enabled || !fact.tf.derive) {
+          fact.tf = {
+            enabled: true,
+            derive: true,
+            existingId: null,
+            existingVariants: [],
+            statement: "",
+            template: q.template,
+            difficulty: q.difficulty || "easy",
+            points: q.points ?? 50,
+            correctAnswer: true,
+          };
+        }
+        fact.tf.existingVariants.push({ id: q.id, prompt: q.prompt || "" });
+      } else {
+        fact.tf = {
+          enabled: true,
+          derive: false,
+          existingId: q.id,
+          existingVariants: [],
+          statement: q.prompt || "",
+          template: "",
+          difficulty: q.difficulty || "easy",
+          points: q.points ?? 50,
+          correctAnswer: q.correctAnswer ?? true,
+        };
+      }
     } else if (q.type === "multiple-choice") {
       if (!fact.question) fact.question = q.prompt || "";
       const options = (q.options || []).map((o) => ({ text: o.text }));
@@ -173,6 +199,18 @@ export function validateFact(fact) {
   const enabled = FORMATS.filter((k) => fact[k].enabled);
   if (enabled.length === 0) return "enable at least one answer format";
 
+  // Derivation requirements come first so a bad template isn't masked by
+  // other format errors.
+  if (fact.tf.enabled && fact.tf.derive) {
+    if (!fact.mc.enabled) {
+      return "deriving true/false requires multiple choice to be enabled";
+    }
+    if (!fact.tf.template.trim()) return "true/false template is required";
+    if (!fact.tf.template.includes("{answer}")) {
+      return 'true/false template must include {answer}';
+    }
+  }
+
   const needsQuestion = fact.mc.enabled || fact.ft.enabled;
   if (needsQuestion && !fact.question.trim()) return "question text is required";
 
@@ -182,7 +220,7 @@ export function validateFact(fact) {
     const correct = fact.mc.options[fact.mc.correctIndex];
     if (!correct || !correct.text.trim()) return "mark a non-empty correct option";
   }
-  if (fact.tf.enabled) {
+  if (fact.tf.enabled && !fact.tf.derive) {
     if (!fact.tf.statement.trim()) return "true/false needs a statement";
     if (typeof fact.tf.correctAnswer !== "boolean") return "choose True or False";
   }
@@ -223,17 +261,45 @@ export function buildFactQuestions(fact, assignId) {
 
   if (fact.tf.enabled) {
     const t = fact.tf;
-    out.push(
-      decorate({
-        id: assignId(t.existingId),
-        type: "true-false",
-        prompt: t.statement.trim(),
-        difficulty: t.difficulty,
-        points: Number(t.points) || 0,
-        category,
-        correctAnswer: !!t.correctAnswer,
-      }),
-    );
+    if (t.derive && fact.mc.enabled) {
+      // One true/false statement per multiple-choice option: the template's
+      // {answer} placeholder is replaced by the option text, and the statement
+      // is true only when the filled-in option is the correct one. Each stored
+      // question keeps its template so the editor can reconstruct it.
+      const m = fact.mc;
+      const filled = m.options
+        .map((o, i) => ({ text: o.text.trim(), i }))
+        .filter((o) => o.text);
+      const correctFilled = filled.findIndex((o) => o.i === m.correctIndex);
+      for (let v = 0; v < filled.length; v += 1) {
+        const prompt = t.template.split("{answer}").join(filled[v].text);
+        const existing = (t.existingVariants || []).find((ev) => ev.prompt === prompt);
+        out.push(
+          decorate({
+            id: assignId(existing?.id || null),
+            type: "true-false",
+            prompt,
+            difficulty: t.difficulty,
+            points: Number(t.points) || 0,
+            category,
+            correctAnswer: v === correctFilled,
+            template: t.template,
+          }),
+        );
+      }
+    } else {
+      out.push(
+        decorate({
+          id: assignId(t.existingId),
+          type: "true-false",
+          prompt: t.statement.trim(),
+          difficulty: t.difficulty,
+          points: Number(t.points) || 0,
+          category,
+          correctAnswer: !!t.correctAnswer,
+        }),
+      );
+    }
   }
 
   if (fact.mc.enabled) {

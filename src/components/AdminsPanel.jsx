@@ -86,19 +86,25 @@ export default function AdminsPanel() {
         </div>
       ))}
 
-      <div className="inline" style={{ marginTop: 8 }}>
-        <input
-          type="text"
-          placeholder="New admin UID"
-          value={uid}
-          onChange={(e) => setUid(e.target.value)}
-        />
-        <input
-          type="text"
-          placeholder="Label (optional, e.g. their name)"
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-        />
+      <div className="inline">
+        <div className="field">
+          <label>Admin UID</label>
+          <input
+            type="text"
+            placeholder="e.g. aqAnygCl3nWkrKzwxLHPs..."
+            value={uid}
+            onChange={(e) => setUid(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label>Label (optional)</label>
+          <input
+            type="text"
+            placeholder="e.g. their name"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+          />
+        </div>
       </div>
       <button
         type="button"

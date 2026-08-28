@@ -4,11 +4,18 @@
 //   packs/{packId}                     -> { title, emoji?, description? }
 //   packs/{packId}/quizzes/{quizId}    -> { title, metadata?, questions: [...] }
 //
-// The UI expects a manifest shaped like the old index.json, so loadManifest()
+// The UI expects a manifest shaped like the old index.json. subscribeManifest()
 // rebuilds that shape and uses a synthetic "<packId>/<quizId>" `file` key that
 // loadQuiz() knows how to resolve.
 import { db } from "./firebase.js";
-import { collection, doc, getDoc, getDocs, orderBy, query } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  getDoc,
+  onSnapshot,
+  orderBy,
+  query,
+} from "firebase/firestore";
 
 // App chrome that used to live at the top of index.json. Content is in
 // Firestore now; these are static presentation values.
@@ -18,28 +25,77 @@ const APP_INFO = {
   difficulties: ["easy", "medium", "hard"],
 };
 
-export async function loadManifest() {
-  const packsSnap = await getDocs(query(collection(db, "packs"), orderBy("title")));
-  const packs = [];
-  for (const packDoc of packsSnap.docs) {
-    const p = packDoc.data();
-    const quizzesSnap = await getDocs(
-      query(collection(db, "packs", packDoc.id, "quizzes"), orderBy("title")),
-    );
-    const quizzes = quizzesSnap.docs.map((qd) => ({
-      id: qd.id,
-      title: qd.data().title || qd.id,
-      file: `${packDoc.id}/${qd.id}`,
-    }));
-    const pack = { id: packDoc.id, title: p.title || packDoc.id, quizzes };
-    if (p.emoji) pack.emoji = p.emoji;
-    if (p.description) pack.description = p.description;
-    packs.push(pack);
+// Live manifest subscription. Fires onData immediately from the on-device
+// cache (instant first paint, no network wait) and again automatically
+// whenever packs or quizzes change on the server, so packs added or deleted
+// in the Editor (or by another admin) show up everywhere within ~a second —
+// no manual refresh, no polling. Returns an unsubscribe function.
+export function subscribeManifest(onData, onError) {
+  const quizUnsubs = new Map(); // packId -> unsubscribe for its quizzes listener
+  const quizLists = new Map(); // packId -> [{ id, title, file }]
+
+  function assemble(packDocs) {
+    const packs = [];
+    for (const packDoc of packDocs) {
+      const p = packDoc.data();
+      const pack = {
+        id: packDoc.id,
+        title: p.title || packDoc.id,
+        quizzes: quizLists.get(packDoc.id) || [],
+      };
+      if (p.emoji) pack.emoji = p.emoji;
+      if (p.description) pack.description = p.description;
+      packs.push(pack);
+    }
+    onData({ ...APP_INFO, packs });
   }
-  return { ...APP_INFO, packs };
+
+  const packsUnsub = onSnapshot(
+    query(collection(db, "packs"), orderBy("title")),
+    (packsSnap) => {
+      // Keep the per-pack quizzes listeners in sync with the pack list.
+      const ids = new Set(packsSnap.docs.map((d) => d.id));
+      for (const [id, unsub] of quizUnsubs) {
+        if (!ids.has(id)) {
+          unsub();
+          quizUnsubs.delete(id);
+          quizLists.delete(id);
+        }
+      }
+      for (const packDoc of packsSnap.docs) {
+        if (!quizUnsubs.has(packDoc.id)) {
+          quizUnsubs.set(
+            packDoc.id,
+            onSnapshot(
+              query(collection(db, "packs", packDoc.id, "quizzes"), orderBy("title")),
+              (quizSnap) => {
+                quizLists.set(
+                  packDoc.id,
+                  quizSnap.docs.map((qd) => ({
+                    id: qd.id,
+                    title: qd.data().title || qd.id,
+                    file: `${packDoc.id}/${qd.id}`,
+                  })),
+                );
+                assemble(packsSnap.docs);
+              },
+              onError,
+            ),
+          );
+        }
+      }
+      assemble(packsSnap.docs);
+    },
+    onError,
+  );
+
+  return () => {
+    packsUnsub();
+    for (const unsub of quizUnsubs.values()) unsub();
+  };
 }
 
-// `file` is the synthetic "<packId>/<quizId>" key from loadManifest().
+// `file` is the synthetic "<packId>/<quizId>" key from subscribeManifest().
 export async function loadQuiz(file) {
   const [packId, quizId] = String(file).split("/");
   const snap = await getDoc(doc(db, "packs", packId, "quizzes", quizId));

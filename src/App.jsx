@@ -1,12 +1,15 @@
-import { useEffect, useState } from "react";
-import { loadManifest, loadQuiz } from "./lib/loadTrivia.js";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { subscribeManifest, loadQuiz } from "./lib/loadTrivia.js";
 import { scoreQuiz } from "./lib/scoring.js";
 import PackList from "./components/PackList.jsx";
 import QuizList from "./components/QuizList.jsx";
 import QuizSetup from "./components/QuizSetup.jsx";
 import QuestionCard from "./components/QuestionCard.jsx";
 import Results from "./components/Results.jsx";
-import Editor from "./components/Editor.jsx";
+
+// The Editor (and everything only it needs: Firebase Auth, the admin panel,
+// the authoring UI) is code-split so players never download it.
+const Editor = lazy(() => import("./components/Editor.jsx"));
 
 function routeFromHash() {
   return typeof window !== "undefined" && window.location.hash.includes("editor")
@@ -30,8 +33,11 @@ export default function App() {
   const [finished, setFinished] = useState(false);
   const [route, setRoute] = useState(routeFromHash);
 
+  // Live manifest: renders instantly from Firestore's local cache, then
+  // updates automatically as packs/quizzes change (e.g. added or deleted in
+  // the Editor, or by another admin). No manual refresh needed anywhere.
   useEffect(() => {
-    loadManifest().then(setManifest).catch((e) => setError(e.message));
+    return subscribeManifest(setManifest, (e) => setError(e.message));
   }, []);
 
   useEffect(() => {
@@ -144,11 +150,16 @@ export default function App() {
   }
 
   const showCatalog = !error && manifest && !quiz && !loading;
+  const logoUrl = `${import.meta.env.BASE_URL}logo.png`;
 
   return (
     <div className="app">
       <header className="brand">
-        <h1><button type="button" className="logo" onClick={goHome}>Noodle</button></h1>
+        <h1>
+          <button type="button" className="logo" onClick={goHome} aria-label="Noodle home">
+            <img src={logoUrl} alt="Noodle" className="logo-img" />
+          </button>
+        </h1>
         <p>Use your noodle.</p>
         <nav className="nav">
           <a href="#play" className={route === "play" ? "active" : ""}>
@@ -161,7 +172,9 @@ export default function App() {
       </header>
 
       {route === "editor" ? (
-        <Editor />
+        <Suspense fallback={<div className="status">Loading editor...</div>}>
+          <Editor />
+        </Suspense>
       ) : (
         <>
       {error && <div className="status error">Couldn&apos;t load data: {error}</div>}

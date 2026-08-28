@@ -7,6 +7,7 @@ import {
   getDocs,
   serverTimestamp,
   setDoc,
+  writeBatch,
 } from "firebase/firestore";
 
 // Creates or updates a pack document. Merges so editing a pack doesn't wipe
@@ -21,6 +22,17 @@ export async function savePack(pack) {
 export async function saveQuiz(packId, quiz) {
   const { id, ...rest } = quiz;
   await setDoc(doc(db, "packs", packId, "quizzes", id), rest);
+}
+
+// Deletes a pack and every quiz document in its subcollection. All deletes go
+// in one batch (well under Firestore's 500-op batch limit for quiz counts a
+// pack realistically has), so it succeeds or fails atomically.
+export async function deletePack(packId) {
+  const quizzesSnap = await getDocs(collection(db, "packs", packId, "quizzes"));
+  const batch = writeBatch(db);
+  quizzesSnap.docs.forEach((d) => batch.delete(d.ref));
+  batch.delete(doc(db, "packs", packId));
+  await batch.commit();
 }
 
 // --- Admin allowlist (docs in the `admins` collection, keyed by Auth UID) ---
